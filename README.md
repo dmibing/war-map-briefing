@@ -13,11 +13,12 @@
 
 ## 用法
 
-把 `war-map-briefing/` 放进 MiniMax Code 的 skills 目录，然后说「做个××战役的视频」。技能会依次走选题、史实、终审三个闸口，其余全自动。
+把 `war-map-briefing/` 放进支持 Skills 的应用的技能目录，然后说「做个××战役的视频」。完整战役默认约两分钟，从各方的战前态势讲到战役结果与后续。
 
-单独使用脚本：
+可以复制[平型关两分钟样例](./war-map-briefing/references/pingxingguan)到一个单集目录，先按章节预览，再编码成片。
 
 ```powershell
+node "war-map-briefing\scripts\run.mjs" "<单集目录>" --preview
 node "war-map-briefing\scripts\run.mjs" "<单集目录>" --bitrate 8
 ```
 

@@ -76,7 +76,7 @@ function areaRect(a) { const p0 = P(a.bbox[0], a.bbox[3]), p1 = P(a.bbox[2], a.b
 function inView(b) { return !(b[2] < VB[0] || b[0] > VB[2] || b[3] < VB[1] || b[1] > VB[3]); }
 
 function drawPaper() {
-  ctx.fillStyle = STYLE.paper; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = S.presentation === 'briefing' ? '#FCFBF7' : STYLE.paper; ctx.fillRect(0, 0, W, H);
   if (TEX) ctx.drawImage(TEX, 0, 0);
 }
 function clipOutTactical() {
@@ -94,7 +94,8 @@ function drawHillshade() {
       const r = areaRect(a);
       ctx.save();
       if (isBase) clipOutTactical();
-      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.55;
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = S.presentation === 'briefing' ? 0.17 + 0.24 * E(CAM.zl, S.detailZoom - 1.3, S.detailZoom) : 0.55;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(a.img, r[0], r[1], r[2], r[3]);
       ctx.restore();
@@ -126,6 +127,7 @@ function drawContours() {
       for (const g of a.groups) {
         if (CAM.zl < g.minZoom) continue;
         ctx.lineWidth = (g.index ? 1.6 : 1.0) * K; ctx.strokeStyle = g.index ? STYLE.contourIdx : STYLE.contour;
+        if (S.presentation === 'briefing') ctx.globalAlpha = (g.index ? 0.28 : 0.08) + 0.52 * E(CAM.zl, S.detailZoom - 0.9, S.detailZoom);
         strokeLines(g.lines, true);
       }
       ctx.restore();
@@ -188,7 +190,7 @@ function pathAt(path, u) {
   return { pts: out, tip, ang: Math.atan2(dir[1] / n, dir[0] / n) };
 }
 function drawArrow(a, t) {
-  if (t < a.t0) return;
+  if (t <= a.t0 || (a.t2 && t >= a.t2 + 0.5)) return;
   const u = easeIO(E(t, a.t0, a.t1 ?? a.t0 + 2));
   const col = (FAC[a.faction] || FAC.dark).color;
   const w = (a.width || 9) * K;
@@ -200,6 +202,7 @@ function drawArrow(a, t) {
   trace(); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = w + 5 * K; ctx.stroke();
   trace(); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
   ctx.setLineDash([]);
+  if (a.arrowhead === false) { ctx.restore(); return; }
   const hs = w * 2.6;
   ctx.translate(tip[0], tip[1]); ctx.rotate(ang);
   ctx.beginPath(); ctx.moveTo(hs * 0.55, 0); ctx.lineTo(-hs * 0.45, hs * 0.52); ctx.lineTo(-hs * 0.45, -hs * 0.52); ctx.closePath();
@@ -660,7 +663,22 @@ function richLine(str, hl, cx, y, size) {
 }
 function drawHUD(t) {
   const ts = (S.timestamp || []).find((x) => t >= x.t0 && t < x.t1);
-  if (ts) {
+  if (S.presentation === 'briefing') {
+    const fade = ctx.createLinearGradient(0, 0, 0, 230 * K);
+    fade.addColorStop(0, 'rgba(252,251,247,0.98)');
+    fade.addColorStop(0.72, 'rgba(252,251,247,0.95)');
+    fade.addColorStop(1, 'rgba(252,251,247,0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, W, 230 * K);
+    ctx.fillStyle = '#9D332D';
+    ctx.fillRect(46 * K, 46 * K, 6 * K, 93 * K);
+    text(S.title, 68 * K, 62 * K, { size: 27, halo: null });
+    if (ts) {
+      text(ts.text, 68 * K, 112 * K, { size: 39, halo: null });
+      text(ts.chapter, 68 * K, 155 * K, { size: 24, color: '#4B535A', halo: null });
+    }
+    if (S.watermark) text(S.watermark, 68 * K, 192 * K, { size: 20, color: '#565B61', halo: null });
+  } else if (ts) {
     const w = text(ts.text, 46 * K, 96 * K, { size: 46, weight: 900, haloW: 7 });
     ctx.fillStyle = STYLE.ink; ctx.fillRect(46 * K, 128 * K, w, 3.5 * K);
     if (S.watermark) text(S.watermark, 46 * K, 158 * K, { size: 21, weight: 500, color: 'rgba(22,24,28,0.55)', haloW: 4 });
@@ -673,8 +691,10 @@ function drawHUD(t) {
     ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
     const w = Math.max(...lg.items.map((it) => ctx.measureText(it.label).width + (it.strength ? ctx.measureText(it.strength).width + 14 * K : 0))) + 110 * K;
     const h = pad * 2 + lg.items.length * rowH, x = W - w - 40 * K, y = 72 * K;
-    ctx.fillStyle = 'rgba(255,255,255,0.92)'; roundRect(ctx, x, y, w, h, 8 * K); ctx.fill();
-    ctx.strokeStyle = 'rgba(22,24,28,0.28)'; ctx.lineWidth = 1.5 * K; ctx.stroke();
+    if (S.presentation !== 'briefing') {
+      ctx.fillStyle = 'rgba(255,255,255,0.92)'; roundRect(ctx, x, y, w, h, 8 * K); ctx.fill();
+      ctx.strokeStyle = 'rgba(22,24,28,0.28)'; ctx.lineWidth = 1.5 * K; ctx.stroke();
+    }
     lg.items.forEach((it, i) => {
       const yy = y + pad + (i + 0.5) * rowH;
       ctx.fillStyle = it.color; ctx.fillRect(x + pad, yy - 8 * K, 36 * K, 16 * K);
@@ -686,26 +706,31 @@ function drawHUD(t) {
   const c = (S.captions || []).find((x) => t >= x.t0 && t < x.t1);
   if (c) {
     const a = E(t, c.t0, c.t0 + 0.16) * (1 - E(t, c.t1 - 0.14, c.t1));
-    const size = (c.size || 62) * K, y0 = (S.captionY || 1250) * K, lh = size * 1.3;
+    const size = (c.size || (S.presentation === 'briefing' ? 54 : 62)) * K;
+    const y0 = (S.captionY ?? (S.presentation === 'briefing' ? 1510 : 1250)) * K, lh = size * 1.3;
     ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
     // 纸色衬底：等高线密集处字幕不再糊在一起
     ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
     const bw = Math.max(...c.lines.map((ln) => ctx.measureText(ln).width)) + 56 * K;
     const bh = (c.lines.length - 1) * lh + size + 34 * K, bx = W / 2 - bw / 2, by = y0 - size / 2 - 17 * K;
     ctx.save();
-    ctx.shadowColor = 'rgba(244,242,236,0.95)'; ctx.shadowBlur = 26 * K;
+    ctx.shadowColor = 'rgba(244,242,236,0.95)'; ctx.shadowBlur = (S.presentation === 'briefing' ? 34 : 26) * K;
     ctx.fillStyle = 'rgba(247,245,239,0.82)';
     roundRect(ctx, bx, by, bw, bh, 16 * K); ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = 'rgba(22,24,28,0.14)'; ctx.lineWidth = 1.5 * K;
-    roundRect(ctx, bx, by, bw, bh, 16 * K); ctx.stroke();
+    if (S.presentation !== 'briefing') {
+      ctx.strokeStyle = 'rgba(22,24,28,0.14)'; ctx.lineWidth = 1.5 * K;
+      roundRect(ctx, bx, by, bw, bh, 16 * K); ctx.stroke();
+    }
     c.lines.forEach((ln, i) => richLine(ln, c.hl || [], W / 2, y0 + i * lh, size));
     ctx.restore();
   }
   const e = S.end;
   if (e && t >= e.t0) {
     const u = easeIO(E(t, e.t0, e.t0 + 0.9));
-    ctx.fillStyle = 'rgba(10,12,16,' + (e.dim ?? 0.74) * u + ')'; ctx.fillRect(0, 0, W, H);
+    if (S.presentation !== 'briefing') {
+      ctx.fillStyle = 'rgba(10,12,16,' + (e.dim ?? 0.74) * u + ')'; ctx.fillRect(0, 0, W, H);
+    }
     let y = (e.y || 760) * K;
     if (e.stats) {
       const pw = 720 * K, ph = 40 * K + e.stats.length * 76 * K, px = (W - pw) / 2, py = y;
@@ -739,6 +764,11 @@ window.renderFrame = (t) => {
   drawPaper(); drawHillshade(); drawContours(); drawRivers(); drawRoads(); drawGround(t); drawPlaces();
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
+  if (S.presentation === 'briefing' && S.end && t >= S.end.t0) {
+    const dim = (S.end.dim ?? 0.74) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
+    ctx.fillStyle = 'rgba(10,12,16,' + dim + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
   drawHUD(t);
   return true;
 };

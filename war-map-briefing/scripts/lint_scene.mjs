@@ -16,7 +16,11 @@ const errors = [], warns = [];
 const err = (m) => errors.push(m), warn = (m) => warns.push(m);
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const { w: W, h: H, fps, duration } = S;
-const bbox = GEO ? GEO.areas[0].bbox : null;
+const episodeFile = path.join(epDir, 'episode.json');
+const episode = fs.existsSync(episodeFile) ? JSON.parse(fs.readFileSync(episodeFile, 'utf8')) : null;
+const bbox = GEO?.areas?.[0]?.bbox ?? episode?.areas?.[0]?.bbox ?? null;
+const briefing = S.presentation === 'briefing';
+const captionSize = briefing ? 54 : 62;
 const inBox = (p, m = 0.3) => !bbox || (p[0] >= bbox[0] - m && p[0] <= bbox[2] + m && p[1] >= bbox[1] - m && p[1] <= bbox[3] + m);
 const pt = (p) => Array.isArray(p) && p.length >= 2 && num(p[0]) && num(p[1]);
 
@@ -68,7 +72,7 @@ for (const c of caps) {
   if (!(num(c.t0) && num(c.t1) && c.t0 < c.t1)) { err('captions[' + c.i + '] 的 t0 / t1 不合法'); continue; }
   if (c.t0 < 0 || c.t1 > duration + 0.01) err('captions[' + c.i + '] 超出片长');
   if (!Array.isArray(c.lines) || !c.lines.length || c.lines.length > 3) { err('captions[' + c.i + '] 需要 1–3 行'); continue; }
-  const size = c.size || 62;
+  const size = c.size || captionSize;
   for (const ln of c.lines) {
     const w = textW(ln, size);
     if (w > W * 0.92) err('字幕「' + ln + '」约 ' + Math.round(w) + 'px，超过画面宽度的 92%：拆行或调小 size');
@@ -127,10 +131,16 @@ for (const [i, e] of els.entries()) {
       if (near > 0.03) warn('浮桥中点离最近的河道 ' + near.toFixed(3) + ' 度，看着不像架在河上：检查 from / to');
     }
   }
+  if (e.type === 'arrow' && e.t2 !== undefined && e.t2 < (e.t1 ?? e.t0 + 2)) err('elements[' + i + ']（arrow）的 t2 不能早于绘制结束');
+  if ((e.type === 'unit' || e.type === 'squad') && e.move &&
+      (!Array.isArray(e.move.path) || e.move.path.length < 2)) {
+    err('elements[' + i + '] 的 move.path 至少两个点');
+    continue;
+  }
   const pts = e.type === 'arrow' || e.type === 'trench' ? e.path : (e.type === 'unit' || e.type === 'squad') && e.move ? e.move.path : e.type === 'bridge' ? [e.from, e.to] : e.at ? [e.at] : [];
   if (e.type === 'arrow' && (!Array.isArray(e.path) || e.path.length < 2)) err('elements[' + i + ']（arrow）的 path 至少两个点');
   if (e.type === 'unit' && e.move && !(num(e.move.t0) && num(e.move.t1) && e.move.t0 < e.move.t1)) err('elements[' + i + ']（unit）的 move.t0 / move.t1 不合法');
-  for (const p of pts) if (!pt(p) || !inBox(p)) err('elements[' + i + ']（' + e.type + '）的坐标 ' + JSON.stringify(p) + ' 在底图范围外');
+  for (const p of Array.isArray(pts) ? pts : []) if (!pt(p) || !inBox(p)) err('elements[' + i + ']（' + e.type + '）的坐标 ' + JSON.stringify(p) + ' 在底图范围外');
   if (e.type === 'riverGlow' && GEO && !GEO.rivers.some((r) => r.name === e.name)) err('riverGlow 找不到河流「' + e.name + '」，geo.json 里有：' + GEO.rivers.map((r) => r.name).join('、'));
   if (e.type === 'card' && (!Array.isArray(e.lines) || !e.lines.length)) err('elements[' + i + ']（card）的 lines 不能为空');
   if (e.type === 'unit' || e.type === 'card') boxes.push({ name: e.type === 'unit' ? '番号「' + e.label + '」' : '信息卡「' + e.title + '」', at: e.type === 'unit' && e.move ? e.move.path[e.move.path.length - 1] : e.at, t0: e.t0, t1: e.t1 ?? duration, hw: e.type === 'unit' ? textW(e.label, e.size || 28) / 2 + 24 : 0, hh: e.type === 'unit' ? 34 + (e.sub ? 46 : 0) : 0, path: e.type === 'unit' && e.move ? e.move.path : null, move: e.move || null });
@@ -142,12 +152,12 @@ for (const [i, x] of (S.explosions || []).entries()) {
 if (S.end && !(num(S.end.t0) && S.end.t0 < duration)) err('end.t0 必须小于 duration');
 
 // 番号 / 信息卡会不会被字幕带挡住
-const capY = S.captionY || 1250;
+const capY = S.captionY ?? (briefing ? 1510 : 1250);
 for (const b of boxes) {
   for (const c of caps) {
     const a = Math.max(b.t0, c.t0), z = Math.min(b.t1, c.t1);
     if (z <= a || !b.at) continue;
-    const size = c.size || 62;
+    const size = c.size || captionSize;
     const rects = c.lines.map((ln, i) => ({ x0: W / 2 - textW(ln, size) / 2 - 10, x1: W / 2 + textW(ln, size) / 2 + 10, y0: capY + i * size * 1.3 - size * 0.55, y1: capY + i * size * 1.3 + size * 0.55 }));
     for (let t = a; t <= z; t += 0.25) {
       let p = b.at;
@@ -186,14 +196,15 @@ if (GEO && Array.isArray(GEO.places) && GEO.places.length && cam.length >= 2) {
     if (!c) continue;
     const hud = [];
     const ts = (S.timestamp || []).find((x) => t >= x.t0 && t < x.t1);
-    if (ts) hud.push([46, 68, 46 + Math.max(textW(ts.text || '', 46), textW(S.watermark || '', 21)) + 12, 176]);
+    if (briefing) hud.push([0, 0, W, 218]);
+    else if (ts) hud.push([46, 68, 46 + Math.max(textW(ts.text || '', 46), textW(S.watermark || '', 21)) + 12, 176]);
     if (lg && t >= lg.t0 && t <= (lg.t1 ?? Infinity)) {
       const lw = Math.max(...lg.items.map((it) => textW(it.label, 24) + (it.strength ? textW(it.strength, 24) + 14 : 0))) + 110;
       hud.push([W - lw - 40, 72, W - 40, 72 + 32 + lg.items.length * 42]);
     }
     for (const cp of caps) {
       if (t < cp.t0 || t >= cp.t1) continue;
-      const size = cp.size || 62;
+      const size = cp.size || captionSize;
       cp.lines.forEach((ln, i) => hud.push([W / 2 - textW(ln, size) / 2 - 10, capY + i * size * 1.3 - size * 0.55, W / 2 + textW(ln, size) / 2 + 10, capY + i * size * 1.3 + size * 0.55]));
     }
     const placed = [];
@@ -225,7 +236,65 @@ if (GEO && Array.isArray(GEO.places) && GEO.places.length && cam.length >= 2) {
 // 示意与出处
 const schematic = els.some((e) => ['unit', 'arrow', 'mark', 'squad', 'trench', 'artillery'].includes(e.type));
 if (schematic && !String(S.watermark || '').includes('示意')) err('画面里有番号 / 箭头 / 标注，watermark 必须带「示意」二字');
-if (!fs.existsSync(path.join(epDir, 'sources.md'))) warn('单集目录里没有 sources.md：上屏的每条事实都要能回溯到出处表');
+if (!fs.existsSync(path.join(epDir, 'sources.md'))) (briefing ? err : warn)('单集目录里没有 sources.md：上屏的事实需要可追溯');
+
+if (briefing) {
+  if (typeof S.title !== 'string' || !S.title.trim() || textW(S.title, 27) > W * 0.5) err('briefing 需要可在日期条内读完的 title');
+  if (!num(S.detailZoom) || S.detailZoom < 3 || S.detailZoom > 18) err('briefing 的 detailZoom 需在 3–18 之间');
+  if (!ts.length || ts[0].t0 !== 0 || Math.abs((ts.at(-1)?.t1 ?? 0) - duration) > 0.01) err('briefing 的 timestamp 章节须覆盖全片，包括结尾');
+  if (duration >= 20 && ts.length < 2) err('20 秒及以上的 briefing 至少需要两个章节');
+  for (const [i, c] of ts.entries()) {
+    const label = '章节 ' + (i + 1) + ' ' + (c.chapter ?? '');
+    if (i && Math.abs(c.t0 - ts[i - 1].t1) > 0.01) err(label + ' 与前一章节之间存在断点或重叠');
+    if (typeof c.chapter !== 'string' || !c.chapter.trim() || textW(c.chapter, 24) > W * 0.5) err(label + ' 需提供简短的 chapter 文案');
+    if (typeof c.text !== 'string' || !c.text.trim()) err(label + ' 需提供日期 text');
+    if (c.previewAt !== undefined && !(num(c.previewAt) && c.previewAt >= c.t0 && c.previewAt < c.t1)) err(label + ' 的 previewAt 必须落在章节内');
+    if (c.t1 - c.t0 > 18) warn(label + ' 超过 18 秒，可把不同的地图变化拆成多个章节');
+  }
+  for (const c of caps) {
+    if (c.t1 - c.t0 > 6) warn('字幕「' + c.lines?.[0] + '」停留超过 6 秒，检查这个时段的地图是否仍有信息变化');
+  }
+  if (!caps.length) err('briefing 需要字幕承担解说');
+  if (!errors.length) {
+    const onScreen = (t, point) => {
+      if (!pt(point)) return false;
+      const xy = project(t, point);
+      return xy && xy[0] >= 0 && xy[0] <= W && xy[1] >= 220 && xy[1] < H;
+    };
+    const events = [];
+    for (const e of els) {
+      if (e.type === 'arrow') {
+        events.push({ start: e.t0, stop: e.t1 ?? e.t0 + 2, points: e.path });
+      } else if (e.move) {
+        events.push({ start: Math.max(e.t0, e.move.t0), stop: Math.min(e.t1 ?? duration, e.move.t1), points: e.move.path });
+      } else if (['card', 'pulse', 'bridge', 'smoke', 'wall'].includes(e.type)) {
+        events.push({ start: e.t0, stop: Math.min(e.t1 ?? duration, e.t0 + 0.5), points: [e.at ?? e.from] });
+        if (e.type === 'wall' && e.stateAt !== undefined) events.push({ start: e.stateAt, stop: e.stateAt + 0.5, points: [e.at] });
+      }
+    }
+    for (const e of S.explosions || []) events.push({ start: e.t, stop: e.t + 0.5, points: [e.at] });
+    const visibleEvent = (chapter, event) => {
+      const first = Math.max(chapter.t0, event.start);
+      const last = Math.min(chapter.t1, event.stop);
+      return last > first && event.points.some((point) => onScreen((first + last) / 2, point));
+    };
+    if (!ts.some((chapter) => events.some((event) => visibleEvent(chapter, event)))) {
+      err('全片没有可见的地图事件：至少加入一次定位、路线揭示、番号移动或信息卡变化');
+    }
+    for (const c of ts) {
+      if ((S.end && c.t0 >= S.end.t0) || events.some((event) => visibleEvent(c, event))) continue;
+      const start = camState(c.t0);
+      const phase = cam.filter((key) => key.t > c.t0 && key.t < c.t1).map((key) => key.t).concat(c.t1);
+      const cameraChanges = phase.some((t) => {
+        const frame = camState(t);
+        const ratio = 2 ** (frame.z - start.z);
+        return Math.abs(frame.z - start.z) >= 0.28 ||
+          Math.hypot(frame.cx / ratio - start.cx, frame.cy / ratio - start.cy) >= W * 0.16;
+      });
+      if (!cameraChanges) err('章节「' + c.chapter + '」没有可见地图事件或明显镜头变化');
+    }
+  }
+}
 
 for (const m of warns) console.log('  警告  ' + m);
 for (const m of errors) console.log('  错误  ' + m);

@@ -170,3 +170,33 @@
 ```
 
 完整样片见 `references/sample/` 下的 episode.json、scene.json、sources.md。
+
+### 章节地图样式
+
+新片设置 `"presentation": "briefing"`。旧场景可省略此字段，沿用原样式。
+
+- `title` 为顶部栏里的短片名。
+- `detailZoom` 为等高线与晕渲达到局部对比度的逻辑 zoom。通常接近细等高线的 `minZoom`。
+- 此样式的 `timestamp` 为连续章节。每项含 `t0`、`t1`、日期 `text`、简短 `chapter`，可选 `previewAt`。从 0 连续到 duration。未填 `previewAt` 时抽章节中点。
+- 默认 `captionY` 为 1510，默认字幕字号 54。顶部栏约占 220 px。预览与编码使用同一画面布局。
+- `arrowhead: false` 隐藏箭头尖端，适用于旧道路等非单向示意线。路径仍在 t0 到 t1 间生长。
+
+下面是一项章节和对应的一段画面变化。其他章节使用相同结构，按全片时长连续衔接。
+
+```json
+{
+  "title": "平型关战役",
+  "presentation": "briefing",
+  "detailZoom": 13.4,
+  "timestamp": [
+    { "t0": 20, "t1": 32, "text": "1937年9月24日", "chapter": "从关隘到乔沟", "previewAt": 29 }
+  ],
+  "elements": [
+    {
+      "type": "arrow", "faction": "dark", "style": "dashed", "arrowhead": false,
+      "path": [[114.005, 39.363], [113.982, 39.349], [113.957, 39.340]],
+      "t0": 27, "t1": 30, "t2": 33
+    }
+  ]
+}
+```
