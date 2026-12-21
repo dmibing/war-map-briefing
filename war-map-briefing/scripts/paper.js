@@ -629,7 +629,7 @@ function richLine(str, hl, cx, y, size) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   parts.forEach((p, i) => {
     const isHl = re && hl.includes(p);
-    ctx.lineWidth = 9 * K; ctx.strokeStyle = 'rgba(250,249,245,0.96)'; ctx.strokeText(p, x, y);
+    ctx.lineWidth = 6 * K; ctx.strokeStyle = 'rgba(250,249,245,0.96)'; ctx.strokeText(p, x, y);
     ctx.fillStyle = isHl ? STYLE.hl : STYLE.ink; ctx.fillText(p, x, y);
     x += ws[i];
   });
@@ -662,9 +662,20 @@ function drawHUD(t) {
   const c = (S.captions || []).find((x) => t >= x.t0 && t < x.t1);
   if (c) {
     const a = E(t, c.t0, c.t0 + 0.16) * (1 - E(t, c.t1 - 0.14, c.t1));
-    const size = (c.size || 62) * K, y0 = (S.captionY || 1250) * K;
+    const size = (c.size || 62) * K, y0 = (S.captionY || 1250) * K, lh = size * 1.3;
     ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
-    c.lines.forEach((ln, i) => richLine(ln, c.hl || [], W / 2, y0 + i * size * 1.3, size));
+    // 纸色衬底：等高线密集处字幕不再糊在一起
+    ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
+    const bw = Math.max(...c.lines.map((ln) => ctx.measureText(ln).width)) + 56 * K;
+    const bh = (c.lines.length - 1) * lh + size + 34 * K, bx = W / 2 - bw / 2, by = y0 - size / 2 - 17 * K;
+    ctx.save();
+    ctx.shadowColor = 'rgba(244,242,236,0.95)'; ctx.shadowBlur = 26 * K;
+    ctx.fillStyle = 'rgba(247,245,239,0.82)';
+    roundRect(ctx, bx, by, bw, bh, 16 * K); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(22,24,28,0.14)'; ctx.lineWidth = 1.5 * K;
+    roundRect(ctx, bx, by, bw, bh, 16 * K); ctx.stroke();
+    c.lines.forEach((ln, i) => richLine(ln, c.hl || [], W / 2, y0 + i * lh, size));
     ctx.restore();
   }
   const e = S.end;
