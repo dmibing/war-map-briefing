@@ -4,12 +4,12 @@
 | --- | --- | --- |
 | 0–12 秒 | 1937 年 9 月大同失守，战线移向晋北内长城。平型关与雁门关构成不同方向的关口。 | [中国征兵网《平型关战役》](https://www.gfbzb.gov.cn/zbbm/gfzs/201403/20140314/819958607.html)，[中华民国调查局《清流月刊》有关太原会战的文章](https://www.mjib.gov.tw/FileUploads/eBooks/f6a664f6054a45aa813c662ed972edb7/Book_file/42fd527540954f5aa62286b1ffc7198a.pdf#page=16) |
 | 12–24 秒 | 日军第 5 师团经广灵、灵丘向平型关推进，关东军派遣部队在另一方向威胁恒山、内长城防线。 | [中国征兵网《平型关战役》](https://www.gfbzb.gov.cn/zbbm/gfzs/201403/20140314/819958607.html)，[天津商业大学课程资料《平型关大捷》](https://jwc.tcu.edu.cn/__local/7/F5/17/4DA05B8811D200FA53D1EDE6D9D_74E85878_20BF23.pdf) |
-| 24–37 秒 | 阎锡山指挥第二战区防御。第 17 军、第 73 师等部布防于平型关、团城口一线。 | [北京中医药大学国防教育资料](https://www.bucmdf.edu.cn/XGZX_gfjy_zw.php?newsid=6210313)，[《平型关战役作战部署》](https://www.krzzjn.com/show-512-50252.html) |
-| 37–50 秒 | 团城口正面争夺，郭宗汾部出击受阻，傅作义承担前线指挥。 | [人民网党史频道《国共抗战名将和他们的经典战例》](https://dangshi.people.com.cn/n/2013/0813/c85037-22546631-7.html)，[《有关高桂滋师参与平型关战役之评析》](https://www.krzzjn.com/uploadfile/2020/0716/20200716095414949.pdf) |
-| 50–70 秒 | 9 月 25 日八路军第 115 师在乔沟伏击日军运输部队，缴获物资，战斗史称平型关大捷。 | [国防部《亮剑平型关》](https://www.mod.gov.cn/gfbw/gfjy_index/zyhd/4888859.html)，[退役军人事务部报道](https://www.mva.gov.cn/sy/zt/krzzsl75zn/mtbd/202009/t20200902_41950.html)，[姜克实对日军档案的考证](https://ousar.lib.okayama-u.ac.jp/files/public/5/55573/20171219154103796641/jfl_068_019_031.pdf) |
-| 70–79 秒 | 乔沟作战前后，正面阵地仍在争夺，日军增援继续投入。 | [人民网党史频道《国共抗战名将和他们的经典战例》](https://dangshi.people.com.cn/n/2013/0813/c85037-22546631-7.html)，[姜克实《战争史研究的方法论》引用的第 5 师团记录](https://matters.town/a/90r62ahdr734) |
-| 79–94 秒 | 9 月 28 日关东军部队突破茹越口，向繁峙方向推进，威胁平型关防线侧后。 | [人民网党史频道《国共抗战名将和他们的经典战例》](https://dangshi.people.com.cn/n/2013/0813/c85037-22546631-7.html)，[《有关高桂滋师参与平型关战役之评析》](https://www.krzzjn.com/uploadfile/2020/0716/20200716095414949.pdf) |
-| 94–120 秒 | 10 月初守军撤出平型关一线，第二战区转向忻口组织防御。结尾并列乔沟的局部胜利和正面战役的撤守结果。 | [中国征兵网《平型关战役》](https://www.gfbzb.gov.cn/zbbm/gfzs/201403/20140314/819958607.html)，[《中国抗日战争全史》第十三章第一节](https://www.krzzjn.com/show-1267-61534.html)，[《平型关大捷与平型关战役》](https://m.krzzjn.com/show-512-125448.html) |
+| 24–36 秒 | 阎锡山指挥第二战区防御。第 17 军、第 73 师等部布防于平型关、团城口一线。 | [北京中医药大学国防教育资料](https://www.bucmdf.edu.cn/XGZX_gfjy_zw.php?newsid=6210313)，[《平型关战役作战部署》](https://www.krzzjn.com/show-512-50252.html) |
+| 36–48 秒 | 团城口正面争夺，郭宗汾部出击受阻，傅作义承担前线指挥。 | [人民网党史频道《国共抗战名将和他们的经典战例》](https://dangshi.people.com.cn/n/2013/0813/c85037-22546631-7.html)，[《有关高桂滋师参与平型关战役之评析》](https://www.krzzjn.com/uploadfile/2020/0716/20200716095414949.pdf) |
+| 48–68 秒 | 9 月 25 日八路军第 115 师在乔沟伏击日军运输部队，缴获物资，战斗史称平型关大捷。 | [国防部《亮剑平型关》](https://www.mod.gov.cn/gfbw/gfjy_index/zyhd/4888859.html)，[退役军人事务部报道](https://www.mva.gov.cn/sy/zt/krzzsl75zn/mtbd/202009/t20200902_41950.html)，[姜克实对日军档案的考证](https://ousar.lib.okayama-u.ac.jp/files/public/5/55573/20171219154103796641/jfl_068_019_031.pdf) |
+| 68–76 秒 | 乔沟作战前后，正面阵地仍在争夺，日军增援继续投入。 | [人民网党史频道《国共抗战名将和他们的经典战例》](https://dangshi.people.com.cn/n/2013/0813/c85037-22546631-7.html)，[姜克实《战争史研究的方法论》引用的第 5 师团记录](https://matters.town/a/90r62ahdr734) |
+| 76–92 秒 | 9 月 28 日关东军部队突破茹越口，向繁峙方向推进，威胁平型关防线侧后。 | [人民网党史频道《国共抗战名将和他们的经典战例》](https://dangshi.people.com.cn/n/2013/0813/c85037-22546631-7.html)，[《有关高桂滋师参与平型关战役之评析》](https://www.krzzjn.com/uploadfile/2020/0716/20200716095414949.pdf) |
+| 92–120 秒 | 10 月初守军撤出平型关一线，第二战区转向忻口组织防御。结尾并列乔沟的局部胜利和正面战役的撤守结果。 | [中国征兵网《平型关战役》](https://www.gfbzb.gov.cn/zbbm/gfzs/201403/20140314/819958607.html)，[《中国抗日战争全史》第十三章第一节](https://www.krzzjn.com/show-1267-61534.html)，[《平型关大捷与平型关战役》](https://m.krzzjn.com/show-512-125448.html) |
 
 ## 史料口径与地图
 

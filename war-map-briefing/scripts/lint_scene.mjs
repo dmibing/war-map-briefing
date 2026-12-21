@@ -3,31 +3,47 @@
 // 查渲染前就能发现的错：时间轴倒挂、字幕超宽、坐标出图、番号被字幕挡住、示意内容没标示意
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { buildScene } from './compile_story.mjs';
 
 const argv = process.argv.slice(2);
 const optArg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const epDir = path.resolve(argv[0] || '');
 const sceneFile = optArg('--scene', 'scene.json');
+const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 if (!fs.existsSync(path.join(epDir, sceneFile))) { console.error('用法: node lint_scene.mjs <episode_dir> [--scene scene.json]（目录里要有场景文件）'); process.exit(2); }
-const S = JSON.parse(fs.readFileSync(path.join(epDir, sceneFile), 'utf8'));
+const S = readJson(path.join(epDir, sceneFile));
 const geoPath = path.join(epDir, S.geo || 'geo/geo.json');
-const GEO = fs.existsSync(geoPath) ? JSON.parse(fs.readFileSync(geoPath, 'utf8')) : null;
+const GEO = fs.existsSync(geoPath) ? readJson(geoPath) : null;
 const errors = [], warns = [];
 const err = (m) => errors.push(m), warn = (m) => warns.push(m);
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const { w: W, h: H, fps, duration } = S;
 const episodeFile = path.join(epDir, 'episode.json');
-const episode = fs.existsSync(episodeFile) ? JSON.parse(fs.readFileSync(episodeFile, 'utf8')) : null;
+const episode = fs.existsSync(episodeFile) ? readJson(episodeFile) : null;
 const bbox = GEO?.areas?.[0]?.bbox ?? episode?.areas?.[0]?.bbox ?? null;
-const briefing = S.presentation === 'briefing';
+const cinematic = S.presentation === 'cinematic';
+const briefing = cinematic || S.presentation === 'briefing';
 const captionSize = briefing ? 54 : 62;
 const inBox = (p, m = 0.3) => !bbox || (p[0] >= bbox[0] - m && p[0] <= bbox[2] + m && p[1] >= bbox[1] - m && p[1] <= bbox[3] + m);
 const pt = (p) => Array.isArray(p) && p.length >= 2 && num(p[0]) && num(p[1]);
 
+if (cinematic) {
+  try {
+    const story = readJson(path.join(epDir, 'story.json'));
+    if (!isDeepStrictEqual(S, buildScene(episode, story))) {
+      throw new Error('scene.json 与当前故事编译结果不一致，请修改 story.json 后通过 run.mjs 重新生成场景');
+    }
+  } catch (error) {
+    console.error('  错误  电影地图场景校验失败：' + error.message);
+    process.exit(1);
+  }
+}
+
 if (!(W > 0 && H > 0)) err('w / h 必须是正数');
 if (!(fps >= 1 && fps <= 60)) err('fps 需在 1–60 之间');
 if (!(duration > 0)) err('duration 必须是正数');
-if (!GEO) warn('还没有 ' + (S.geo || 'geo/geo.json') + '：先跑 prep_geo.mjs，本轮跳过坐标与河道检查');
+if (!GEO) warn('还没有 ' + (S.geo || 'geo/geo.json') + '：先跑 prep_geo.mjs，本轮跳过实际地名与河道图层检查');
 
 // 镜头
 const cam = S.camera || [];
@@ -65,6 +81,24 @@ function project(t, p) {
   return [x - c.cx + W / 2, y - c.cy + H / 2];
 }
 const textW = (s, size) => [...s].reduce((a, ch) => a + (/[\u0000-\u007f]/.test(ch) ? (ch === ' ' ? 0.3 : 0.56) : 1) * size, 0);
+const mapSafe = { x0: 52, x1: W - 52, y0: 245, y1: 1385 };
+const pointInMap = (xy, margin = 0) => xy && xy[0] >= mapSafe.x0 + margin &&
+  xy[0] <= mapSafe.x1 - margin && xy[1] >= mapSafe.y0 + margin && xy[1] <= mapSafe.y1 - margin;
+
+// 截取线段落在字幕、标题和边框之间的那一段，允许长路线从画面外进入。
+function visibleSegment(a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  let start = 0, end = 1;
+  for (const [direction, remaining] of [
+    [-dx, a[0] - mapSafe.x0], [dx, mapSafe.x1 - a[0]],
+    [-dy, a[1] - mapSafe.y0], [dy, mapSafe.y1 - a[1]],
+  ]) {
+    if (direction < 0) start = Math.max(start, remaining / direction);
+    else if (direction > 0) end = Math.min(end, remaining / direction);
+    else if (remaining < 0) return 0;
+  }
+  return Math.max(0, end - start) * Math.hypot(dx, dy);
+}
 
 // 字幕
 const caps = (S.captions || []).map((c, i) => ({ ...c, i })).sort((a, b) => a.t0 - b.t0);
@@ -199,7 +233,8 @@ if (GEO && Array.isArray(GEO.places) && GEO.places.length && cam.length >= 2) {
     if (!c) continue;
     const hud = [];
     const ts = (S.timestamp || []).find((x) => t >= x.t0 && t < x.t1);
-    if (briefing) hud.push([0, 0, W, 218]);
+    if (cinematic) hud.push([0, 0, W, mapSafe.y0], [0, mapSafe.y1, W, H]);
+    else if (briefing) hud.push([0, 0, W, 218]);
     else if (ts) hud.push([46, 68, 46 + Math.max(textW(ts.text || '', 46), textW(S.watermark || '', 21)) + 12, 176]);
     if (lg && t >= lg.t0 && t <= (lg.t1 ?? Infinity)) {
       const lw = Math.max(...lg.items.map((it) => textW(it.label, 24) + (it.strength ? textW(it.strength, 24) + 14 : 0))) + 110;
@@ -262,6 +297,7 @@ if (briefing) {
     const onScreen = (t, point) => {
       if (!pt(point)) return false;
       const xy = project(t, point);
+      if (cinematic) return pointInMap(xy);
       return xy && xy[0] >= 0 && xy[0] <= W && xy[1] >= 220 && xy[1] < H;
     };
     const events = [];
@@ -276,10 +312,40 @@ if (briefing) {
       if (!ts.some((chapter) => belongsTo(chapter, cue) && chapter.kind === 'battle')) {
         err('engagement 须完整落在标有 kind: battle 的章节内');
       }
-      const t = cue.t0 + 0.49 * (cue.t1 - cue.t0);
-      const xy = project(t, cue.at);
-      if (!xy || xy[0] < W * 0.25 || xy[0] > W * 0.75 || xy[1] < H * 0.25 || xy[1] > H * 0.65) {
+      const phases = cinematic ? [0.20, 0.49, 0.78] : [0.49];
+      const t = phases.map((p) => cue.t0 + p * (cue.t1 - cue.t0)).find((time) => {
+        const xy = project(time, cue.at);
+        return !xy || xy[0] < W * 0.25 || xy[0] > W * 0.75 || xy[1] < H * 0.25 || xy[1] > H * 0.65;
+      });
+      if (t !== undefined) {
         err('engagement 在 ' + t.toFixed(1) + ' 秒未给左右双方标记留足画面空间');
+      }
+    }
+    if (cinematic) {
+      for (const chapter of ts) {
+        const name = '章节「' + chapter.chapter + '」';
+        if (!pt(chapter.focus) || !pointInMap(project(chapter.previewAt, chapter.focus), 16)) {
+          err(name + '的焦点在预览帧里落入留白或标题字幕区，请调整 focus / zoom');
+        }
+        const motifs = els.filter((e) => e.t0 >= chapter.t0 && e.t0 < chapter.t1);
+        const pulse = motifs.find((e) => e.type === 'pulse' && isDeepStrictEqual(e.at, chapter.focus));
+        if (!pulse || ![0.45, 0.75].every((phase) => pointInMap(project(pulse.t0 + (pulse.t1 - pulse.t0) * phase, pulse.at), 20))) {
+          err(name + '的定位脉冲被边框遮挡，请调整前一章或本章的 focus / zoom');
+        }
+        if (chapter.kind !== 'advance' && chapter.kind !== 'turning') continue;
+        const visibleArrow = motifs.some((e) => {
+          if (e.type !== 'arrow' || e.arrowhead === false) return false;
+          const pts = e.path.map((point) => project(e.t1, point));
+          if (!pointInMap(pts.at(-1), 16)) return false;
+          const length = pts.slice(1).reduce((sum, point, index) => sum + visibleSegment(pts[index], point), 0);
+          return length >= 72;
+        });
+        const visibleCard = chapter.kind === 'turning' && motifs.some((e) => e.type === 'card' &&
+          pointInMap(project((e.t0 + e.t1) / 2, e.at), 72));
+        if (!visibleArrow && !visibleCard) {
+          const expected = chapter.kind === 'advance' ? '至少一条在安全区内清晰可见的方向箭头' : '一张可见的信息卡或一条可见的方向箭头';
+          err(name + '需要' + expected + '，请调整地图焦点、缩放或所引史料中的路线范围');
+        }
       }
     }
     for (const e of els) {

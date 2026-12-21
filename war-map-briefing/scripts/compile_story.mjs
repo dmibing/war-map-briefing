@@ -1,0 +1,311 @@
+#!/usr/bin/env node
+// 把事实和地图动作编译成统一的画面规格。无随机输入、网络请求或模型调用。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const WIDTH = 1080;
+const HEIGHT = 1920;
+const FPS = 30;
+const BEAT = 4;
+const CLOSING = 4;
+const CONTACT_DURATION = 5.6;
+const CAMERA_SETTLE = 1.12;
+const FACTIONS = { red: '#C8102E', blue: '#1E5FD8', dark: '#2B2F36' };
+const KINDS = ['overview', 'advance', 'battle', 'turning', 'outcome'];
+const ZOOM_DRIFT = { overview: 0.08, advance: 0.1, battle: 0.14, turning: 0.08, outcome: -0.1 };
+const MOTIF_FIELDS = {
+  arrow: ['faction', 'path', 'intent'],
+  unit: ['faction', 'at', 'path', 'label', 'sub'],
+  card: ['faction', 'at', 'title', 'lines'],
+  mark: ['at', 'text'],
+  pulse: ['at'],
+  riverGlow: ['name'],
+};
+
+const round = (n) => Math.round(n * 1000) / 1000;
+const own = (object, key) => Object.hasOwn(object, key);
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const textUnits = (value) => Array.from(value, (ch) => /^[\x00-\x7f]$/.test(ch) ? (ch === ' ' ? 0.3 : 0.56) : 1).reduce((a, b) => a + b, 0);
+
+function fields(value, location, allowed) {
+  if (!isObject(value)) throw new Error(location + ' 需要 JSON 对象');
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) throw new Error(location + '.' + key + ' 不是输入字段。画面样式和绝对时间由编译器设置');
+  }
+}
+
+function displayText(value, location, width) {
+  if (typeof value !== 'string' || !value.trim() || /[\r\n\t]/.test(value)) {
+    throw new Error(location + ' 需要单行文字');
+  }
+  const clean = value.trim();
+  if (textUnits(clean) > width) throw new Error(location + ' 太长，请缩到约 ' + width + ' 个汉字以内');
+  return clean;
+}
+
+function choices(value, location, allowed) {
+  if (!allowed.includes(value)) throw new Error(location + ' 需为 ' + allowed.join(' / '));
+  return value;
+}
+
+function bounded(value, location, min, max) {
+  if (!Number.isFinite(value) || value < min || value > max) throw new Error(location + ' 需在 ' + min + '–' + max + ' 之间');
+  return value;
+}
+
+function chapterBeat(value, location, size) {
+  if (!Number.isInteger(value)) throw new Error(location + ' 需要整数字幕序号，从 1 开始');
+  return bounded(value, location, 1, size);
+}
+
+function mapInput(episode) {
+  if (!isObject(episode) || typeof episode.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(episode.id)) {
+    throw new Error('episode.json 的 id 需为英文字母、数字、连字符或下划线');
+  }
+  if ((episode.size !== undefined && (!Array.isArray(episode.size) || episode.size.length !== 2 ||
+      episode.size[0] !== WIDTH || episode.size[1] !== HEIGHT)) || (episode.fps !== undefined && episode.fps !== FPS)) {
+    throw new Error('story.json 使用固定的 1080×1920、30 fps，episode.json 的 size 和 fps 必须一致');
+  }
+  const bbox = episode.areas?.[0]?.bbox;
+  if (!Array.isArray(bbox) || bbox.length !== 4 || !bbox.every(Number.isFinite) ||
+      !(bbox[0] < bbox[2] && bbox[1] < bbox[3])) {
+    throw new Error('episode.json 的 areas[0].bbox 需要按西、南、东、北给出有效的底图范围');
+  }
+  const places = new Map();
+
+  function point(value, location) {
+    const at = typeof value === 'string' ? places.get(value) : value;
+    if (!Array.isArray(at) || at.length !== 2 || !at.every(Number.isFinite)) {
+      throw new Error(location + ' 需为 [经度, 纬度] 或 episode.json 中的唯一地名');
+    }
+    if (at[0] < bbox[0] || at[0] > bbox[2] || at[1] < bbox[1] || at[1] > bbox[3] ||
+        Math.abs(at[0]) > 180 || Math.abs(at[1]) > 85.05) {
+      throw new Error(location + ' 的点 ' + at.join(', ') + ' 超出 episode.json 底图范围');
+    }
+    return [...at];
+  }
+
+  if (episode.places !== undefined && !Array.isArray(episode.places)) throw new Error('episode.json 的 places 需要数组');
+  for (const [i, place] of (episode.places ?? []).entries()) {
+    const where = 'episode.places[' + i + ']';
+    if (!isObject(place) || typeof place.name !== 'string' || !place.name.trim()) throw new Error(where + ' 需要地名');
+    if (places.has(place.name)) throw new Error(where + ' 的地名「' + place.name + '」重复，无法按名称定位');
+    places.set(place.name, point(place.at, where + '.at'));
+  }
+  return { point, placeNames: [...places.keys()] };
+}
+
+function mapPath(value, location, point) {
+  if (!Array.isArray(value) || value.length < 2) throw new Error(location + ' 至少需要两个点');
+  const points = value.map((at, i) => point(at, location + '[' + i + ']'));
+  if (points.every(([x, y]) => x === points[0][0] && y === points[0][1])) throw new Error(location + ' 至少需要两个不同的点');
+  return points;
+}
+
+function panelText(value, location, width) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 2) throw new Error(location + ' 需要 1–2 行文字');
+  return value.map((line, i) => displayText(line, location + '[' + i + ']', width));
+}
+
+function captionHighlights(lines, placeNames) {
+  const words = lines.flatMap((line) => {
+    const units = line.match(/第[0-9０-９]+(?:师团|集团军|军|师|旅|团)/gu) ?? [];
+    const places = placeNames.filter((name) => line.includes(name));
+    return [...units, ...places].sort((a, b) => line.indexOf(a) - line.indexOf(b) || b.length - a.length);
+  });
+  return [...new Set(words)].slice(0, 2);
+}
+
+function compileMotif(input, location, chapter, point) {
+  if (!isObject(input) || !own(MOTIF_FIELDS, input.type)) throw new Error(location + '.type 需为 ' + Object.keys(MOTIF_FIELDS).join(' / '));
+  const { type } = input;
+  fields(input, location, ['type', 'beat', ...MOTIF_FIELDS[type]]);
+  const beat = chapterBeat(input.beat ?? 1, location + '.beat', chapter.count);
+  const start = chapter.t0 + (beat - 1) * BEAT;
+  const t0 = round(start + (beat === 1 ? 1.22 : 0.26));
+  const t1 = round(Math.min(chapter.contentEnd - 0.15, start + 3.85));
+  const cue = { type, t0, t1 };
+  const faction = (allowed = Object.keys(FACTIONS)) => choices(input.faction, location + '.faction', allowed);
+
+  switch (type) {
+    case 'arrow': {
+      const intent = choices(input.intent ?? 'movement', location + '.intent', ['movement', 'road', 'withdrawal']);
+      return {
+        ...cue,
+        faction: faction(intent === 'road' ? ['dark'] : ['red', 'blue']),
+        path: mapPath(input.path, location + '.path', point),
+        width: intent === 'road' ? 7 : 13,
+        style: intent === 'movement' ? 'solid' : 'dashed',
+        arrowhead: intent !== 'road',
+        t1: round(Math.min(t1 - 0.05, t0 + 1.55)),
+        t2: round(chapter.contentEnd - 0.55),
+      };
+    }
+    case 'unit': {
+      const marker = {
+        ...cue,
+        t1: round(chapter.contentEnd - 0.15),
+        faction: faction(['red', 'blue']),
+        size: 31,
+        label: displayText(input.label, location + '.label', 13),
+      };
+      if (input.sub !== undefined) marker.sub = displayText(input.sub, location + '.sub', 14);
+      if ((input.at === undefined) === (input.path === undefined)) throw new Error(location + ' 需要在 at 或 path 中填写一项');
+      if (input.at !== undefined) marker.at = point(input.at, location + '.at');
+      else marker.move = { t0, t1: round(Math.min(t1 - 0.15, t0 + 2.35)), path: mapPath(input.path, location + '.path', point) };
+      return marker;
+    }
+    case 'card':
+      return { ...cue, faction: faction(), at: point(input.at, location + '.at'), title: displayText(input.title, location + '.title', 13), lines: panelText(input.lines, location + '.lines', 14) };
+    case 'mark':
+      return { ...cue, at: point(input.at, location + '.at'), text: displayText(input.text, location + '.text', 14), dy: -36, size: 24 };
+    case 'pulse':
+      return { ...cue, at: point(input.at, location + '.at'), color: '#9D332D' };
+    case 'riverGlow':
+      return { ...cue, name: displayText(input.name, location + '.name', 18), width: 8 };
+  }
+}
+
+function contactCue(input, location, chapter, point) {
+  fields(input, location, ['variant', 'at', 'beat', 'faction']);
+  const beat = chapterBeat(input.beat ?? 2, location + '.beat', chapter.count);
+  const desiredStart = chapter.t0 + (beat - 1) * BEAT + 1.4 - CONTACT_DURATION * 0.49;
+  const t0 = round(Math.max(chapter.t0 + 1.2, Math.min(chapter.contentEnd - CONTACT_DURATION, desiredStart)));
+  return {
+    type: 'engagement',
+    variant: choices(input.variant, location + '.variant', ['front', 'column', 'breach']),
+    faction: choices(input.faction ?? 'blue', location + '.faction', ['red', 'blue']),
+    at: input.at === undefined ? [...chapter.focus] : point(input.at, location + '.at'),
+    t0,
+    t1: round(t0 + CONTACT_DURATION),
+  };
+}
+
+function overviewPreview(motifs, focusPulse) {
+  const key = motifs.findLast((e) => e.type === 'card' || e.type === 'arrow') ?? motifs.at(-1) ?? focusPulse;
+  return round(key.type === 'arrow' ? key.t1 + 0.18 : (key.t0 + key.t1) / 2);
+}
+
+function contactPreview(contact, chapterStart) {
+  const midpoint = contact.t0 + CONTACT_DURATION * 0.49;
+  const beatStart = chapterStart + Math.floor((midpoint - chapterStart) / BEAT) * BEAT;
+  // 预览帧避开字幕淡出和下一条字幕淡入，取接触中段仍清晰的画面。
+  return round(Math.max(beatStart + 0.45, Math.min(beatStart + BEAT - 0.45, midpoint)));
+}
+
+export function buildScene(episode, story) {
+  const { point, placeNames } = mapInput(episode);
+  fields(story, 'story', ['version', 'title', 'watermark', 'detailZoom', 'legend', 'closing', 'chapters']);
+  if (story.version !== undefined && story.version !== 1) throw new Error('story.version 目前仅支持 1');
+  const title = displayText(story.title, 'story.title', 15);
+  const watermark = displayText(story.watermark ?? '历史地图示意 · 番号与路线为示意', 'story.watermark', 28);
+  if (!watermark.includes('示意')) throw new Error('story.watermark 需要带「示意」二字');
+  const detailZoom = bounded(story.detailZoom ?? 13, 'story.detailZoom', 3, 18);
+  const names = story.legend ?? { red: '红方', blue: '蓝方' };
+  fields(names, 'story.legend', ['red', 'blue']);
+  const legendItems = ['red', 'blue'].map((faction) => ({
+    color: FACTIONS[faction],
+    label: displayText(names[faction], 'story.legend.' + faction, 12),
+  }));
+  if (legendItems[0].label === legendItems[1].label) throw new Error('story.legend 的两方名称需区分');
+  const closing = story.closing ?? {};
+  fields(closing, 'story.closing', ['line', 'sub']);
+  const closingLine = displayText(closing.line ?? title, 'story.closing.line', 15);
+  const closingSub = closing.sub === undefined ? undefined : displayText(closing.sub, 'story.closing.sub', 22);
+  if (!Array.isArray(story.chapters) || story.chapters.length < 2) throw new Error('story.chapters 至少需要开场和结局两个章节');
+
+  const camera = [];
+  const timestamp = [];
+  const captions = [];
+  const elements = [];
+  let contentEnd = 0;
+  for (const [i, input] of story.chapters.entries()) {
+    const location = '第 ' + (i + 1) + ' 章';
+    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement']);
+    const kind = choices(input.kind, location + '.kind', KINDS);
+    const last = i === story.chapters.length - 1;
+    if (i === 0 && kind !== 'overview') throw new Error('首章 kind 必须为 overview');
+    if (last !== (kind === 'outcome')) throw new Error('仅最后一章 kind 使用 outcome');
+    const chapterTitle = displayText(input.title, location + '.title', 15);
+    const date = displayText(input.date, location + '.date', 13);
+    const focus = point(input.focus, location + '.focus');
+    const zoom = bounded(input.zoom, location + '.zoom', 3.2, 17.8);
+    if (!Array.isArray(input.captions) || input.captions.length < 2 || input.captions.length > 4) {
+      throw new Error(location + '.captions 需要 2–4 条字幕，每条 1–2 行');
+    }
+    const t0 = contentEnd;
+    const count = input.captions.length;
+    contentEnd = t0 + BEAT * count;
+    const t1 = contentEnd + (last ? CLOSING : 0);
+    const chapter = { t0, contentEnd, count, focus };
+    const focusPulse = { type: 'pulse', at: [...focus], t0: t0 + 1.28, t1: t0 + 3.85, color: '#9D332D' };
+    const rawMotifs = input.motifs ?? [];
+    if (!Array.isArray(rawMotifs)) throw new Error(location + '.motifs 需要数组');
+    const motifs = rawMotifs.map((entry, j) => compileMotif(entry, location + '.motifs[' + j + ']', chapter, point));
+    const hasDirection = motifs.some((m) => m.type === 'arrow' && m.arrowhead);
+    if (kind === 'advance' && !hasDirection) throw new Error(location + ' 的 advance 需要带方向的阵营路线');
+    if (kind === 'turning' && !hasDirection && !motifs.some((m) => m.type === 'card')) {
+      throw new Error(location + ' 的 turning 需要带方向的阵营路线或信息卡');
+    }
+    if (kind !== 'battle' && input.engagement !== undefined) throw new Error(location + ' 仅 battle 章节可配 engagement');
+    const contact = kind === 'battle' ? contactCue(input.engagement, location + '.engagement', chapter, point) : null;
+
+    if (i === 0) camera.push({ t: 0, center: [...focus], zoom: round(zoom - 0.12) });
+    camera.push({ t: round(t0 + CAMERA_SETTLE), center: [...focus], zoom, ease: 'io' });
+    camera.push({ t: t1, center: [...focus], zoom: round(zoom + ZOOM_DRIFT[kind]), ease: 'linear' });
+    const previewAt = last ? contentEnd + 2 :
+      contact ? contactPreview(contact, t0) : overviewPreview(motifs, focusPulse);
+    timestamp.push({ t0, t1, text: date, chapter: chapterTitle, kind, focus: [...focus], previewAt });
+    input.captions.forEach((lines, j) => {
+      const clean = panelText(lines, location + '.captions[' + j + ']', 16);
+      captions.push({ t0: t0 + j * BEAT, t1: t0 + (j + 1) * BEAT, lines: clean, size: 54, hl: captionHighlights(clean, placeNames) });
+    });
+    elements.push(focusPulse, ...motifs);
+    if (contact) elements.push(contact);
+  }
+
+  const end = { t0: contentEnd, dim: 0.68, y: 760, line: closingLine, lineSize: 84 };
+  if (closingSub !== undefined) end.sub = closingSub;
+  return {
+    id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + CLOSING,
+    geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, watermark,
+    camera, timestamp, legend: { t0: 0, t1: contentEnd, items: legendItems }, captions, elements, end,
+  };
+}
+
+function readInput(directory, file) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8').replace(/^\uFEFF/, ''));
+  } catch (error) {
+    throw new Error(file + ' 无法读取：' + error.message);
+  }
+}
+
+function main(directory) {
+  if (!directory) throw new Error('用法: node compile_story.mjs <单集目录>');
+  const target = path.resolve(directory, 'scene.json');
+  const scene = buildScene(readInput(directory, 'episode.json'), readInput(directory, 'story.json'));
+  const temp = target + '.' + process.pid + '.tmp';
+  const file = fs.openSync(temp, 'wx');
+  try {
+    try {
+      fs.writeFileSync(file, JSON.stringify(scene, null, 2) + '\n');
+    } finally {
+      fs.closeSync(file);
+    }
+    fs.renameSync(temp, target);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  console.log('已编译 ' + target + '（' + scene.timestamp.length + ' 章，' + scene.duration + ' 秒）');
+}
+
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main(process.argv[2]);
+  } catch (error) {
+    console.error('分镜编译失败：' + error.message);
+    process.exitCode = 1;
+  }
+}

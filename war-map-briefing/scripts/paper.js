@@ -16,6 +16,10 @@ const STYLE = {
   card: 'rgba(18,22,30,0.93)', halo: 'rgba(244,242,236,0.92)',
 };
 const FAC = { red: { color: '#C8102E' }, blue: { color: '#1E5FD8' }, dark: { color: '#2B2F36' } };
+const ATLAS = {
+  paper: '#EEE7D7', ink: '#292A23', dark: '#202621', light: '#FFF3D8',
+  accent: '#EFC080', secondary: '#D5C6A9', red: '#A83A36', blue: '#275B78',
+};
 
 let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null;
 
@@ -24,6 +28,8 @@ const E = (t, a, b) => clamp((t - a) / ((b - a) || 1e-9), 0, 1);
 const easeIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const easeOut = (x) => 1 - Math.pow(1 - x, 3);
 const EZ = { io: easeIO, linear: (x) => x, out: easeOut, in: (x) => x * x * x };
+const cinematic = () => S.presentation === 'cinematic';
+const factionColor = (faction) => cinematic() ? ATLAS[faction] || ATLAS.dark : (FAC[faction] || FAC.dark).color;
 const mulberry32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const esc = (s) => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
 
@@ -76,7 +82,8 @@ function areaRect(a) { const p0 = P(a.bbox[0], a.bbox[3]), p1 = P(a.bbox[2], a.b
 function inView(b) { return !(b[2] < VB[0] || b[0] > VB[2] || b[3] < VB[1] || b[1] > VB[3]); }
 
 function drawPaper() {
-  ctx.fillStyle = S.presentation === 'briefing' ? '#FCFBF7' : STYLE.paper; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = cinematic() ? ATLAS.paper : S.presentation === 'briefing' ? '#FCFBF7' : STYLE.paper;
+  ctx.fillRect(0, 0, W, H);
   if (TEX) ctx.drawImage(TEX, 0, 0);
 }
 function clipOutTactical() {
@@ -96,6 +103,7 @@ function drawHillshade() {
       if (isBase) clipOutTactical();
       ctx.globalCompositeOperation = 'multiply';
       ctx.globalAlpha = S.presentation === 'briefing' ? 0.17 + 0.24 * E(CAM.zl, S.detailZoom - 1.3, S.detailZoom) : 0.55;
+      if (cinematic()) ctx.globalAlpha = 0.27 + 0.24 * E(CAM.zl, S.detailZoom - 1.8, S.detailZoom);
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(a.img, r[0], r[1], r[2], r[3]);
       ctx.restore();
@@ -128,6 +136,10 @@ function drawContours() {
         if (CAM.zl < g.minZoom) continue;
         ctx.lineWidth = (g.index ? 1.6 : 1.0) * K; ctx.strokeStyle = g.index ? STYLE.contourIdx : STYLE.contour;
         if (S.presentation === 'briefing') ctx.globalAlpha = (g.index ? 0.28 : 0.08) + 0.52 * E(CAM.zl, S.detailZoom - 0.9, S.detailZoom);
+        if (cinematic()) {
+          ctx.strokeStyle = g.index ? '#766244' : '#91744D';
+          ctx.globalAlpha = (g.index ? 0.26 : 0.12) * easeOut(E(CAM.zl, g.minZoom, g.minZoom + 0.4));
+        }
         strokeLines(g.lines, true);
       }
       ctx.restore();
@@ -140,7 +152,8 @@ function drawRivers() {
     const w = (r.cls === 'major' ? 4.2 : 3.0) * K * Math.pow(2, (CAM.zl - 9) * 0.35);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = w + 3 * K; strokeLines(lines, false);
-    ctx.strokeStyle = r.cls === 'major' ? STYLE.riverMajor : STYLE.river; ctx.lineWidth = w; strokeLines(lines, false);
+    ctx.strokeStyle = cinematic() ? (r.cls === 'major' ? '#4B7382' : '#7196A0') : (r.cls === 'major' ? STYLE.riverMajor : STYLE.river);
+    ctx.lineWidth = w; strokeLines(lines, false);
   }
 }
 function drawRoads() {
@@ -152,6 +165,75 @@ function drawRoads() {
   ctx.setLineDash([]);
 }
 const PL = { city: { size: 30, r: 5 }, town: { size: 24, r: 4 }, ferry: { size: 24, r: 4 }, pass: { size: 24, r: 4 }, tactical: { size: 26, r: 5 }, river: { size: 26, r: 0 } };
+function drawGraticule() {
+  const degreesOnScreen = VB[2] - VB[0];
+  const target = degreesOnScreen / 5;
+  const unit = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 5, 10].find((n) => n * unit >= target) * unit;
+  ctx.save();
+  ctx.lineWidth = K;
+  ctx.strokeStyle = 'rgba(86,76,56,0.16)';
+  ctx.setLineDash([3 * K, 8 * K]);
+  ctx.beginPath();
+  for (let ix = Math.ceil(VB[0] / step); ix * step < VB[2]; ix++) {
+    const [x] = P(ix * step, CAM.lat);
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+  }
+  for (let iy = Math.ceil(VB[1] / step); iy * step < VB[3]; iy++) {
+    const [, y] = P(CAM.lon, iy * step);
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+function drawAtlasPlaces(t) {
+  const layout = [];
+  const close = (S.elements || []).find((e) => e.type === 'engagement' && t >= e.t0 && t < e.t1);
+  for (const p of PLACES) {
+    if (CAM.zl < (p.minZoom || 0)) continue;
+    const [x, y] = P(...p.at);
+    if (x < 56 * K || x > W - 56 * K || y < 244 * K || y > H - 500 * K) continue;
+    const prominent = ['city', 'pass', 'tactical'].includes(p.cls);
+    const size = prominent ? 29 : 22;
+    const width = Math.max(...[p.name, p.note].filter(Boolean).map((value) => {
+      ctx.font = '700 ' + Math.round((value === p.name ? size : 16) * K) + 'px ' + FONT;
+      return ctx.measureText(value).width;
+    }));
+    const left = x + width + 84 * K > W;
+    const dx = (left ? -1 : 1) * 16 * K;
+    const bottom = y + (p.note ? 40 : 19) * K;
+    const box = [left ? x + dx - width : x, y - 19 * K, left ? x : x + dx + width, bottom];
+    if (layout.some((placed) => !(box[2] < placed[0] || box[0] > placed[2] || box[3] < placed[1] || box[1] > placed[3]))) continue;
+    layout.push(box);
+    const color = p.color || ATLAS.ink;
+    ctx.save();
+    if (close) {
+      const [ex, ey] = P(...close.at);
+      if (Math.hypot(ex - x, ey - y) < 110 * K) ctx.globalAlpha = 0.57;
+    }
+    if (PL[p.cls]?.r !== 0) {
+      ctx.fillStyle = '#FAEED1';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = (prominent ? 2.7 : 1.7) * K;
+      ctx.beginPath();
+      if (p.cls === 'pass') {
+        ctx.moveTo(x, y - 7 * K);
+        ctx.lineTo(x + 7 * K, y);
+        ctx.lineTo(x, y + 7 * K);
+        ctx.lineTo(x - 7 * K, y);
+        ctx.closePath();
+      } else ctx.arc(x, y, (prominent ? 6 : 4) * K, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    const align = left ? 'right' : 'left';
+    text(p.name, x + dx, y, { size, color, align, haloW: 6 });
+    if (p.note) text(p.note, x + dx, y + size * 0.84 * K, { size: 16, align, color: '#62574A', haloW: 4 });
+    ctx.restore();
+  }
+}
 function drawPlaces() {
   const placed = [];
   for (const p of PLACES) {
@@ -192,21 +274,27 @@ function pathAt(path, u) {
 function drawArrow(a, t) {
   if (t <= a.t0 || (a.t2 && t >= a.t2 + 0.5)) return;
   const u = easeIO(E(t, a.t0, a.t1 ?? a.t0 + 2));
-  const col = (FAC[a.faction] || FAC.dark).color;
+  const col = factionColor(a.faction);
   const w = (a.width || 9) * K;
   const { pts, tip, ang } = pathAt(a.path, u);
   const fade = a.t2 ? 1 - E(t, a.t2, a.t2 + 0.5) : 1;
   ctx.save(); ctx.globalAlpha = clamp(fade, 0, 1); ctx.lineJoin = 'round'; ctx.lineCap = a.style === 'dashed' ? 'butt' : 'round';
   const trace = () => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); };
   if (a.style === 'dashed') ctx.setLineDash([16 * K, 12 * K]);
-  trace(); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = w + 5 * K; ctx.stroke();
+  trace(); ctx.strokeStyle = cinematic() ? 'rgba(255,241,210,0.94)' : 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = w + (cinematic() ? 8 : 5) * K; ctx.stroke();
   trace(); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
+  if (cinematic() && a.style !== 'dashed' && w > 9 * K) {
+    ctx.setLineDash([2 * K, 12 * K]);
+    trace(); ctx.strokeStyle = '#F7E8CA'; ctx.lineWidth = 1.6 * K; ctx.stroke();
+  }
   ctx.setLineDash([]);
   if (a.arrowhead === false) { ctx.restore(); return; }
   const hs = w * 2.6;
   ctx.translate(tip[0], tip[1]); ctx.rotate(ang);
   ctx.beginPath(); ctx.moveTo(hs * 0.55, 0); ctx.lineTo(-hs * 0.45, hs * 0.52); ctx.lineTo(-hs * 0.45, -hs * 0.52); ctx.closePath();
-  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 5 * K; ctx.stroke(); ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = cinematic() ? 'rgba(255,241,210,0.94)' : 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 5 * K; ctx.stroke(); ctx.fillStyle = col; ctx.fill();
   ctx.restore();
 }
 function unitPos(u, t) {
@@ -220,12 +308,39 @@ function unitPos(u, t) {
   }
   return pts[pts.length - 1];
 }
+function atlasUnitBox(u, x, y) {
+  const fs = (u.size || 28) * K;
+  ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
+  const w = ctx.measureText(u.label).width + 54 * K;
+  const h = Math.max(43 * K, fs * 1.5);
+  return { x: clamp(x - w / 2, 54 * K, W - w - 54 * K), y: y - h / 2, w, h };
+}
 function drawUnit(u, t) {
   if (t < u.t0 || t > (u.t1 ?? Infinity)) return;
   const a = easeOut(E(t, u.t0, u.t0 + 0.3)) * (u.t1 ? 1 - E(t, u.t1 - 0.3, u.t1) : 1);
   const pos = unitPos(u, t), [x, y] = P(pos[0], pos[1]);
-  const col = (FAC[u.faction] || FAC.dark).color;
+  const col = factionColor(u.faction);
   const fs = (u.size || 28) * K;
+  if (cinematic()) {
+    ctx.save();
+    ctx.globalAlpha = clamp(a, 0, 1);
+    const { x: bx, y: by, w: bw, h } = atlasUnitBox(u, x, y);
+    ctx.shadowColor = 'rgba(57,43,22,0.22)';
+    ctx.shadowBlur = 8 * K;
+    ctx.shadowOffsetY = 3 * K;
+    ctx.fillStyle = '#FCF1D9';
+    roundRect(ctx, bx, by, bw, h, 5 * K); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 1.8 * K;
+    ctx.strokeStyle = col;
+    ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.fillRect(bx + 13 * K, y - 5 * K, 10 * K, 10 * K);
+    text(u.label, bx + 33 * K, y, { size: fs / K, color: ATLAS.ink, halo: null });
+    if (u.sub) text(u.sub, x, y + h / 2 + 17 * K, { size: 18, align: 'center', color: ATLAS.ink });
+    ctx.restore();
+    return;
+  }
   ctx.save(); ctx.translate(x, y); ctx.scale(0.72 + 0.28 * a, 0.72 + 0.28 * a); ctx.globalAlpha = clamp(a, 0, 1);
   ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
   const tw = ctx.measureText(u.label).width, bw = tw + 30 * K, bh = fs * 1.75;
@@ -325,17 +440,59 @@ function drawExplosion(e, t) {
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, r, 0, 7); ctx.fill();
   }
 }
-function drawCard(c, t) {
+function atlasCardBox(x, y, w, h, protectedBoxes) {
+  const options = [
+    [x + 46 * K, y - h - 46 * K], [x - w - 46 * K, y - h - 46 * K],
+    [x + 46 * K, y + 46 * K], [x - w - 46 * K, y + 46 * K],
+  ];
+  let best, least = Infinity;
+  for (const [left, top] of options) {
+    const bx = clamp(left, 54 * K, W - w - 54 * K);
+    const by = clamp(top, 245 * K, H - h - 485 * K);
+    let collision = 0;
+    for (const box of protectedBoxes) {
+      const width = Math.max(0, Math.min(bx + w, box.x + box.w + 12 * K) - Math.max(bx, box.x - 12 * K));
+      const height = Math.max(0, Math.min(by + h, box.y + box.h + 12 * K) - Math.max(by, box.y - 12 * K));
+      collision += width * height;
+    }
+    if (collision < least) {
+      best = { x: bx, y: by, w, h };
+      least = collision;
+    }
+  }
+  return best;
+}
+function drawCard(c, t, protectedBoxes) {
   if (t < c.t0 || t > (c.t1 ?? Infinity)) return;
   const a = easeOut(E(t, c.t0, c.t0 + 0.35)) * (c.t1 ? 1 - E(t, c.t1 - 0.3, c.t1) : 1);
   const [x, y] = P(c.at[0], c.at[1]);
   const fs = 25 * K, lh = 37 * K, pad = 18 * K;
   ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
-  const w = Math.max(ctx.measureText(c.title).width, ...c.lines.map((l) => ctx.measureText(l).width)) + pad * 2;
+  const w = Math.max(ctx.measureText(c.title).width, ...c.lines.map((l) => ctx.measureText(l).width)) + pad * 2 + (cinematic() ? 9 * K : 0);
   const h = 48 * K + pad + c.lines.length * lh;
   let bx = x + 46 * K, by = y - h - 64 * K;
   bx = clamp(bx, 24 * K, W - w - 24 * K); by = clamp(by, 190 * K, H - h - 420 * K);
   ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+  if (cinematic()) {
+    const accent = c.faction === 'dark' ? ATLAS.accent : factionColor(c.faction);
+    const box = atlasCardBox(x, y, w, h, protectedBoxes);
+    bx = box.x; by = box.y;
+    protectedBoxes.push(box);
+    const attachY = by > y ? by : by + h;
+    ctx.strokeStyle = '#695843'; ctx.lineWidth = 2 * K;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(clamp(x, bx + 14 * K, bx + w - 14 * K), attachY);
+    ctx.stroke();
+    ctx.fillStyle = ATLAS.dark;
+    roundRect(ctx, bx, by, w, h, 6 * K); ctx.fill();
+    ctx.fillStyle = accent; ctx.fillRect(bx + 13 * K, by + 13 * K, 4 * K, 27 * K);
+    text(c.title, bx + pad + 9 * K, by + 26 * K, { size: 25, color: ATLAS.light, halo: null });
+    ctx.fillStyle = 'rgba(239,192,128,0.33)'; ctx.fillRect(bx + pad, by + 48 * K, w - 2 * pad, K);
+    c.lines.forEach((line, i) => {
+      text(line, bx + pad, by + 48 * K + pad / 2 + (i + 0.5) * lh, { size: 24, color: ATLAS.secondary, halo: null });
+    });
+    ctx.restore();
+    return;
+  }
   ctx.strokeStyle = 'rgba(18,22,30,0.85)'; ctx.lineWidth = 2.5 * K; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(clamp(x, bx + 12 * K, bx + w - 12 * K), by + h); ctx.stroke();
   ctx.fillStyle = STYLE.card; roundRect(ctx, bx, by, w, h, 9 * K); ctx.fill();
   ctx.fillStyle = (FAC[c.faction] || FAC.dark).color; roundRect(ctx, bx, by, w, 46 * K, 9 * K); ctx.fill();
@@ -348,6 +505,31 @@ function drawCard(c, t) {
 function drawPulse(p, t) {
   if (t < p.t0 || t > (p.t1 ?? Infinity)) return;
   const [x, y] = P(p.at[0], p.at[1]);
+  if (cinematic()) {
+    const u = (t - p.t0) % 1.8 / 1.8;
+    const enter = E(t, p.t0, p.t0 + 0.28);
+    const exit = p.t1 === undefined ? 1 : 1 - E(t, p.t1 - 0.28, p.t1);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(K, K);
+    ctx.globalAlpha = enter * exit * (1 - u);
+    ctx.strokeStyle = '#92643A';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(0, 0, 16 + 63 * easeOut(u), 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = enter * exit * 0.87;
+    ctx.strokeStyle = '#63462F';
+    ctx.beginPath();
+    for (const side of [-1, 1]) {
+      for (const vertical of [-1, 1]) {
+        ctx.moveTo(side * 15, vertical * 26);
+        ctx.lineTo(side * 26, vertical * 26);
+        ctx.lineTo(side * 26, vertical * 15);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   const col = p.color || STYLE.hl;
   for (let i = 0; i < 2; i++) {
     const ph = ((t - p.t0) * 0.9 + i * 0.5) % 1;
@@ -637,11 +819,12 @@ function drawEngagement(e, t) {
   const u = E(t, e.t0, e.t1);
   const opacity = easeOut(E(u, 0, 0.11)) * (1 - E(u, 0.87, 1));
   const [x, y] = P(...e.at);
+  const atlas = cinematic();
   const convoy = e.variant === 'column';
   const angle = e.variant === 'breach' ? -1.65 : -0.40;
   const close = easeIO(E(u, 0.06, 0.42));
   const gap = 146 - close * 46;
-  const scale = 1.28;
+  const scale = atlas ? 1.38 : 1.28;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
@@ -649,8 +832,16 @@ function drawEngagement(e, t) {
   ctx.globalAlpha = opacity;
 
   // 地图上的纸色接触区和边缘刻度，在烟尘散去后仍能辨认位置。
-  ctx.fillStyle = 'rgba(238,211,161,0.34)';
-  ctx.strokeStyle = 'rgba(119,83,43,0.62)';
+  let zone = 'rgba(238,211,161,0.34)';
+  if (atlas) {
+    const field = ctx.createRadialGradient(0, 0, 7, 0, 0, 129);
+    field.addColorStop(0, 'rgba(160,93,45,0.24)');
+    field.addColorStop(0.67, 'rgba(216,166,96,0.25)');
+    field.addColorStop(1, 'rgba(216,166,96,0)');
+    zone = field;
+  }
+  ctx.fillStyle = zone;
+  ctx.strokeStyle = atlas ? 'rgba(124,77,36,0.76)' : 'rgba(119,83,43,0.62)';
   ctx.lineWidth = 1.8;
   ctx.setLineDash([5, 7]);
   ctx.beginPath();
@@ -659,19 +850,32 @@ function drawEngagement(e, t) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  for (const [sign, color] of [[-1, FAC.red.color], [1, FAC.blue.color]]) {
+  const columnFaction = atlas && e.faction === 'red' ? 'red' : 'blue';
+  for (const [sign, faction] of [[-1, 'red'], [1, 'blue']]) {
+    const color = factionColor(faction);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2.5;
     for (let i = 0; i < 5; i++) {
-      const vehicle = convoy && sign === 1;
+      const vehicle = convoy && faction === columnFaction;
+      const arrival = atlas ? easeIO(E(u, 0.05 + i * 0.032, 0.39 + i * 0.033)) : close;
       const wave = (1 - close) * (i % 2 ? 10 : -5);
-      const dx = sign * (gap + (vehicle ? i * 30 : Math.abs(i - 2) * 20) + wave);
+      const carry = atlas && e.variant === 'breach' && faction === columnFaction ? 58 * easeIO(E(u, 0.68, 0.91)) : 0;
+      const dx = sign * (gap + 26 * (close - arrival) + (vehicle ? i * 30 : Math.abs(i - 2) * 20) + wave - carry);
       const dy = vehicle ? i * -2 + 11 : (i - 2) * 34;
       ctx.save();
       ctx.translate(dx, dy);
       ctx.scale(-sign, 1);
+      if (atlas) {
+        ctx.globalAlpha = opacity * E(u, i * 0.024, i * 0.024 + 0.12);
+        if (arrival < 0.98) {
+          ctx.strokeStyle = color;
+          ctx.setLineDash([2, 5]);
+          ctx.beginPath(); ctx.moveTo(-42 + 16 * arrival, 0); ctx.lineTo(-15, 0); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
       ctx.fillStyle = 'rgba(46,36,23,0.18)';
       ctx.beginPath();
       ctx.ellipse(2, 6, vehicle ? 15 : 13, 8, 0, 0, Math.PI * 2);
@@ -712,9 +916,9 @@ function drawEngagement(e, t) {
       const px = hx + (side * 62 + 39) * age;
       const py = hy - rise * age;
       const radius = width * (0.55 + 1.22 * age);
-      ctx.globalAlpha = opacity * 0.44 * E(age, 0, 0.2) * (1 - E(age, 0.48, 1));
+      ctx.globalAlpha = opacity * (atlas ? 0.36 : 0.44) * E(age, 0, 0.2) * (1 - E(age, 0.48, 1));
       const dust = ctx.createRadialGradient(px, py, radius * 0.05, px, py, radius);
-      dust.addColorStop(0, '#51473D');
+      dust.addColorStop(0, atlas ? (i % 2 ? '#534538' : '#6B523D') : '#51473D');
       dust.addColorStop(0.5, '#8A7660');
       dust.addColorStop(1, 'rgba(138,118,96,0)');
       ctx.fillStyle = dust;
@@ -723,7 +927,7 @@ function drawEngagement(e, t) {
     if (age >= 0 && age < 0.34) {
       const spark = age / 0.34;
       ctx.globalAlpha = opacity * (1 - spark);
-      ctx.strokeStyle = '#AA5A26';
+      ctx.strokeStyle = atlas ? '#9D3E15' : '#AA5A26';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       for (let ray = 0; ray < 9; ray++) {
@@ -748,6 +952,11 @@ function drawEngagement(e, t) {
       ctx.beginPath();
       ctx.arc(hx, hy, 7 * (1 - flare), 0, Math.PI * 2);
       ctx.fill();
+      if (atlas) {
+        ctx.strokeStyle = '#FAE1A6';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(hx, hy, radius + 6, radius * 0.62 + 4, 0, 0, Math.PI * 2); ctx.stroke();
+      }
     }
   }
   ctx.restore();
@@ -768,9 +977,18 @@ function drawElements(t) {
   for (const e of el) if (e.type === 'engagement') drawEngagement(e, t);
   for (const e of S.explosions || []) drawExplosion(e, t);
   for (const e of el) if (e.type === 'unit') drawUnit(e, t);
-  for (const e of el) if (e.type === 'card') drawCard(e, t);
+  const protectedBoxes = [];
+  if (cinematic()) {
+    for (const e of el) {
+      if (e.type !== 'unit' || t <= e.t0 || t >= (e.t1 ?? Infinity)) continue;
+      const box = atlasUnitBox(e, ...P(...unitPos(e, t)));
+      if (e.sub) box.h += 28 * K;
+      protectedBoxes.push(box);
+    }
+  }
+  for (const e of el) if (e.type === 'card') drawCard(e, t, protectedBoxes);
 }
-function richLine(str, hl, cx, y, size) {
+function richLine(str, hl, cx, y, size, atlas = false) {
   const re = hl.length ? new RegExp('(' + hl.map(esc).join('|') + ')', 'g') : null;
   const parts = re ? str.split(re).filter((s) => s !== '') : [str];
   ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
@@ -779,10 +997,142 @@ function richLine(str, hl, cx, y, size) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   parts.forEach((p, i) => {
     const isHl = re && hl.includes(p);
-    ctx.lineWidth = 6 * K; ctx.strokeStyle = 'rgba(250,249,245,0.96)'; ctx.strokeText(p, x, y);
-    ctx.fillStyle = isHl ? STYLE.hl : STYLE.ink; ctx.fillText(p, x, y);
+    if (!atlas) {
+      ctx.lineWidth = 6 * K; ctx.strokeStyle = 'rgba(250,249,245,0.96)'; ctx.strokeText(p, x, y);
+    }
+    ctx.fillStyle = atlas ? (isHl ? ATLAS.accent : ATLAS.light) : (isHl ? STYLE.hl : STYLE.ink);
+    ctx.fillText(p, x, y);
     x += ws[i];
   });
+}
+function atlasText(value, x, y, size, maxWidth, options = {}) {
+  const line = String(value ?? '');
+  ctx.font = '700 ' + Math.round(size * K) + 'px ' + FONT;
+  const width = ctx.measureText(line).width;
+  const fit = width > 0 ? Math.min(1, maxWidth * K / width) : 1;
+  return text(line, x * K, y * K, { size: size * fit, color: ATLAS.light, halo: null, ...options });
+}
+function drawAtlasHeader(t, chapter) {
+  const header = ctx.createLinearGradient(0, 0, 0, 246 * K);
+  header.addColorStop(0, '#202621');
+  header.addColorStop(0.78, '#202621');
+  header.addColorStop(1, 'rgba(32,38,33,0)');
+  ctx.fillStyle = header;
+  ctx.fillRect(0, 0, W, 246 * K);
+  ctx.fillStyle = ATLAS.accent;
+  ctx.fillRect(60 * K, 45 * K, 5 * K, 108 * K);
+  atlasText(S.title, 82, 60, 29, 650, { color: ATLAS.accent });
+  atlasText(chapter?.chapter || S.title, 82, 113, 45, 640);
+  atlasText(chapter?.text, 82, 163, 25, 630, { color: ATLAS.secondary });
+  if (S.watermark) atlasText(S.watermark, 82, 203, 17, 665, { color: '#E9E1CD' });
+
+  const legend = S.legend;
+  if (!legend || t < legend.t0 || t >= (legend.t1 ?? Infinity)) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(239,192,128,0.28)';
+  ctx.fillRect(775 * K, 54 * K, K, Math.min(130, 17 + 46 * legend.items.length) * K);
+  legend.items.forEach((item, i) => {
+    const y = 76 + i * 40;
+    const fallback = item.color === FAC.red.color ? ATLAS.red : item.color === FAC.blue.color ? ATLAS.blue : item.color;
+    ctx.fillStyle = item.faction ? factionColor(item.faction) : fallback;
+    ctx.strokeStyle = '#F6E4C2';
+    ctx.lineWidth = K;
+    roundRect(ctx, 801 * K, (y - 6) * K, 28 * K, 12 * K, 2 * K);
+    ctx.fill(); ctx.stroke();
+    atlasText(item.label, 844, y, 23, item.strength ? 101 : 172);
+    if (item.strength) atlasText(item.strength, 1018, y, 19, 60, { align: 'right', color: ATLAS.secondary });
+  });
+  ctx.restore();
+}
+function drawAtlasCaption(c, t) {
+  const alpha = easeOut(E(t, c.t0, c.t0 + 0.20)) * (1 - E(t, c.t1 - 0.14, c.t1));
+  const size = (c.size || 54) * K;
+  const lineStep = size * 1.23;
+  const y = (S.captionY ?? 1510) * K;
+  const boxTop = y - size * 0.93;
+  const boxHeight = size * 1.85 + (c.lines.length - 1) * lineStep;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.shadowColor = 'rgba(38,31,20,0.35)';
+  ctx.shadowBlur = 20 * K;
+  ctx.shadowOffsetY = 8 * K;
+  ctx.fillStyle = 'rgba(32,38,33,0.97)';
+  roundRect(ctx, 58 * K, boxTop, W - 116 * K, boxHeight, 9 * K);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(240,202,147,0.56)';
+  ctx.lineWidth = 1.2 * K;
+  ctx.stroke();
+  ctx.fillStyle = ATLAS.accent;
+  ctx.fillRect(58 * K, boxTop + 17 * K, 4 * K, boxHeight - 34 * K);
+  ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
+  const widest = Math.max(...c.lines.map((line) => ctx.measureText(line).width));
+  const fontSize = widest > 0 ? size * Math.min(1, (W - 172 * K) / widest) : size;
+  c.lines.forEach((line, i) => richLine(line, c.hl || [], W / 2, y + i * lineStep, fontSize, true));
+  ctx.restore();
+}
+function drawAtlasFooter(t) {
+  const footer = ctx.createLinearGradient(0, H - 185 * K, 0, H);
+  footer.addColorStop(0, 'rgba(32,38,33,0)');
+  footer.addColorStop(0.73, 'rgba(32,38,33,0.97)');
+  footer.addColorStop(1, '#202621');
+  ctx.fillStyle = footer; ctx.fillRect(0, H - 185 * K, W, 185 * K);
+
+  const cy = H / K - 97;
+  ctx.strokeStyle = ATLAS.accent; ctx.lineWidth = 2 * K;
+  ctx.beginPath();
+  ctx.moveTo(66 * K, (cy + 10) * K);
+  ctx.lineTo(75 * K, (cy - 10) * K);
+  ctx.lineTo(84 * K, (cy + 10) * K);
+  ctx.stroke();
+  atlasText('北', 96, cy + 1, 19, 38, { color: ATLAS.light });
+
+  const metersPerPixel = (40075017 / CAM.s) * Math.cos(CAM.lat * Math.PI / 180);
+  const target = metersPerPixel * 155 * K;
+  const unit = 10 ** Math.floor(Math.log10(target));
+  const meters = [5, 2, 1].find((multiple) => multiple * unit <= target) * unit;
+  const width = meters / metersPerPixel;
+  const fx = W - 60 * K;
+  const fy = (cy + 8) * K;
+  ctx.beginPath(); ctx.moveTo(fx - width, fy - 6 * K); ctx.lineTo(fx - width, fy);
+  ctx.lineTo(fx, fy); ctx.lineTo(fx, fy - 6 * K); ctx.stroke();
+  atlasText(meters >= 1000 ? (meters / 1000) + ' km' : meters + ' m', 1020, cy - 13, 17, 124, { align: 'right', color: ATLAS.light });
+
+  const y = H - 41 * K, left = 60 * K, widthPx = W - 120 * K;
+  for (const c of S.timestamp || []) {
+    const start = left + c.t0 / S.duration * widthPx;
+    const end = left + c.t1 / S.duration * widthPx;
+    const width = Math.max(0, end - start - 4 * K);
+    ctx.fillStyle = '#777363'; ctx.fillRect(start, y, width, 3.5 * K);
+    ctx.fillStyle = ATLAS.accent; ctx.fillRect(start, y, width * E(t, c.t0, c.t1), 3.5 * K);
+  }
+}
+function drawAtlasEnd(e, t) {
+  if (!e || t < e.t0) return;
+  const opacity = easeOut(E(t, e.t0, e.t0 + 0.76));
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  const cx = W / K / 2;
+  const y = e.y || 790;
+  ctx.fillStyle = ATLAS.accent;
+  ctx.fillRect(cx * K - 48 * K, (y - 83) * K, 96 * K, 2 * K);
+  atlasText(e.line || S.title, cx, y, Math.min(88, e.lineSize || 76), 878, { align: 'center' });
+  if (e.sub) atlasText(e.sub, cx, y + 84, 30, 860, { align: 'center', color: ATLAS.secondary });
+  for (const [i, item] of (e.stats || []).entries()) {
+    const baseline = y + 168 + i * 54;
+    atlasText(item.label, 158, baseline, 25, 327, { color: ATLAS.secondary });
+    atlasText(item.value, 922, baseline, 34, 341, { align: 'right', color: ATLAS.accent });
+  }
+  ctx.restore();
+}
+function drawAtlasHUD(t) {
+  const chapter = (S.timestamp || []).find((c) => t >= c.t0 && t < c.t1);
+  drawAtlasHeader(t, chapter);
+  drawAtlasFooter(t);
+  const ending = S.end && t >= S.end.t0;
+  const caption = (S.captions || []).find((c) => t >= c.t0 && t < c.t1);
+  if (ending) drawAtlasEnd(S.end, t);
+  else if (caption) drawAtlasCaption(caption, t);
 }
 function drawHUD(t) {
   const ts = (S.timestamp || []).find((x) => t >= x.t0 && t < x.t1);
@@ -877,22 +1227,27 @@ function drawHUD(t) {
 
 window.renderFrame = (t) => {
   const c = camAt(t);
-  CAM = { z: c.zoom, zl: c.zl, s: worldSize(c.zoom) };
+  CAM = { z: c.zoom, zl: c.zl, s: worldSize(c.zoom), lat: c.lat, lon: c.lon };
   const [cx, cy] = merc(c.lon, c.lat, CAM.z);
   CAM.cx = cx; CAM.cy = cy;
   const a = unproj(-60, -60), b = unproj(W + 60, H + 60);
   VB = [a[0], b[1], b[0], a[1]];
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  drawPaper(); drawHillshade(); drawContours(); drawRivers(); drawRoads(); drawGround(t); drawPlaces();
+  drawPaper(); drawHillshade(); drawContours();
+  if (cinematic()) drawGraticule();
+  drawRivers(); drawRoads(); drawGround(t);
+  if (cinematic()) drawAtlasPlaces(t);
+  else drawPlaces();
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
-  if (S.presentation === 'briefing' && S.end && t >= S.end.t0) {
-    const dim = (S.end.dim ?? 0.74) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
-    ctx.fillStyle = 'rgba(10,12,16,' + dim + ')';
+  if ((cinematic() || S.presentation === 'briefing') && S.end && t >= S.end.t0) {
+    const dim = (cinematic() ? 0.86 : (S.end.dim ?? 0.74)) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
+    ctx.fillStyle = cinematic() ? 'rgba(32,38,33,' + dim + ')' : 'rgba(10,12,16,' + dim + ')';
     ctx.fillRect(0, 0, W, H);
   }
-  drawHUD(t);
+  if (cinematic()) drawAtlasHUD(t);
+  else drawHUD(t);
   return true;
 };
 window.grab = (q) => cv.toDataURL('image/jpeg', q || 0.92);
