@@ -348,6 +348,31 @@ if (briefing) {
         }
       }
     }
+    if (cinematic && S.atlas) {
+      const sampleTimes = ts.flatMap((chapter) => [chapter.previewAt, (chapter.t0 + chapter.t1) / 2])
+        .filter((t) => !S.end || t < S.end.t0);
+      const pathLength = (t, path) => {
+        const projected = path.map((p) => project(t, p));
+        return projected.slice(1).reduce((sum, p, i) => sum + visibleSegment(projected[i], p), 0);
+      };
+      for (const gate of S.atlas.gates) {
+        if (!sampleTimes.some((t) => camState(t).z >= 11.8 &&
+            pointInMap(project(t, gate.at), 85) && pathLength(t, gate.wall) >= 135)) {
+          err('关楼「' + gate.name + '」缺少同时能看清关楼和城墙的近景');
+        }
+      }
+      if (S.atlas.railways.length && !sampleTimes.some((t) => S.atlas.railways.some((line) => pathLength(t, line.path) >= 140))) {
+        err('铁路在地图主画面中不足 140px，需把历史铁路纳入全景');
+      }
+      if (S.atlas.ranges.length && !sampleTimes.some((t) => S.atlas.ranges.some((range) => pathLength(t, range.path) >= 125 &&
+          range.path.some((p) => pointInMap(project(t, p), 90))))) {
+        err('画面内的山脉范围不足以标示地形');
+      }
+      if (S.atlas.woods.length && !sampleTimes.some((t) => camState(t).z >= 12 &&
+          S.atlas.woods.some((wood) => pointInMap(project(t, wood.at), 52)))) {
+        err('林地缺少可见近景，需调整位置和缩放');
+      }
+    }
     for (const e of els) {
       if (e.type === 'arrow') {
         events.push({ start: e.t0, stop: e.t1 ?? e.t0 + 2, points: e.path });

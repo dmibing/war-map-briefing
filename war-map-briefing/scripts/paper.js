@@ -165,6 +165,129 @@ function drawRoads() {
   ctx.setLineDash([]);
 }
 const PL = { city: { size: 30, r: 5 }, town: { size: 24, r: 4 }, ferry: { size: 24, r: 4 }, pass: { size: 24, r: 4 }, tactical: { size: 26, r: 5 }, river: { size: 26, r: 0 } };
+function atlasPath(points) {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+}
+
+function drawGateTower(x, y, scale) {
+  ctx.save();
+  ctx.translate(x, y - 5 * scale);
+  ctx.scale(scale, scale);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#4D4236';
+  ctx.lineWidth = 1.6;
+  ctx.fillStyle = 'rgba(52,42,24,0.18)';
+  ctx.beginPath(); ctx.ellipse(8, 3, 29, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#BBA38A';
+  ctx.beginPath();
+  ctx.moveTo(-23, 0); ctx.lineTo(23, 0); ctx.lineTo(19, -19); ctx.lineTo(-19, -19); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#4A3934';
+  ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(-5, -6); ctx.arc(0, -6, 5, Math.PI, 0);
+  ctx.lineTo(5, 0); ctx.fill();
+  ctx.fillStyle = '#99785E';
+  for (let i = -3; i <= 3; i++) ctx.fillRect(i * 5.5 - 2, -22, 4, 4);
+  ctx.fillStyle = '#9B5542';
+  ctx.fillRect(-13, -33, 26, 13);
+  ctx.fillStyle = '#E5BE83';
+  for (let i = -1; i <= 1; i++) ctx.fillRect(i * 7 - 1.6, -31, 3.2, 7);
+  for (const [width, peak] of [[23, -35], [15, -45]]) {
+    ctx.fillStyle = '#35423E';
+    ctx.beginPath(); ctx.moveTo(-width, peak + 8);
+    ctx.quadraticCurveTo(-width * 0.61, peak + 10, -5, peak);
+    ctx.lineTo(5, peak); ctx.quadraticCurveTo(width * 0.61, peak + 10, width, peak + 8);
+    ctx.quadraticCurveTo(width * 0.93, peak + 13, 0, peak + 12);
+    ctx.quadraticCurveTo(-width * 0.93, peak + 13, -width, peak + 8);
+    ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawAtlasTerrain() {
+  if (!S.atlas) return;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const [index, woods] of S.atlas.woods.entries()) {
+    const [x, y] = P(...woods.at);
+    const lat = woods.at[1] * Math.PI / 180;
+    const r = woods.radiusKm * 1000 * CAM.s / (40075017 * Math.cos(lat));
+    if (r < 7 * K || x + r < 0 || x - r > W || y + r < 0 || y - r > H) continue;
+    ctx.fillStyle = 'rgba(105,121,88,0.10)';
+    ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.60, 0.25, 0, 2 * Math.PI); ctx.fill();
+    const rnd = mulberry32(1981 + index);
+    const count = Math.min(48, Math.round(r / K * 0.63));
+    for (let i = 0; i < count; i++) {
+      const angle = rnd() * Math.PI * 2, dist = Math.sqrt(rnd()) * 0.97;
+      const cx = x + Math.cos(angle) * r * dist, cy = y + Math.sin(angle) * r * dist * 0.63;
+      const height = (7 + rnd() * 7) * K;
+      ctx.fillStyle = 'rgba(106,101,70,0.20)';
+      ctx.fillRect(cx - 0.7 * K, cy - height * 0.32, 1.4 * K, height * 0.45);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(93,107,73,0.64)' : 'rgba(64,94,72,0.48)';
+      ctx.beginPath(); ctx.moveTo(cx, cy - height);
+      ctx.lineTo(cx + height * 0.29, cy - height * 0.2);
+      ctx.lineTo(cx - height * 0.29, cy - height * 0.2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(64,86,66,0.22)';
+      ctx.beginPath(); ctx.moveTo(cx, cy - height * 0.80);
+      ctx.lineTo(cx + height * 0.34, cy - height * 0.04); ctx.lineTo(cx, cy - height * 0.08); ctx.fill();
+    }
+  }
+  for (const railway of S.atlas.railways) {
+    const points = railway.path.map((at) => P(...at));
+    const { tip } = pathAt(railway.path, 0.61);
+    atlasPath(points);
+    ctx.strokeStyle = 'rgba(255,250,227,0.86)'; ctx.lineWidth = 9 * K; ctx.stroke();
+    ctx.strokeStyle = '#615351'; ctx.lineWidth = 4.2 * K; ctx.stroke();
+    ctx.strokeStyle = '#F5E7CA'; ctx.lineWidth = 2.1 * K;
+    ctx.setLineDash([5 * K, 5 * K]); ctx.stroke(); ctx.setLineDash([]);
+    if (tip[0] > 60 * K && tip[0] < W - 180 * K && tip[1] > 245 * K && tip[1] < 1320 * K) {
+      text(railway.name, tip[0] + 11 * K, tip[1] - 12 * K, { size: 23, color: '#493F3B', halo: '#EFE3C8' });
+    }
+  }
+  ctx.restore();
+}
+
+function drawAtlasLandmarks() {
+  if (!S.atlas) return;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const range of S.atlas.ranges) {
+    const { tip: at, ang } = pathAt(range.path, 0.5);
+    if (at[0] < 110 * K || at[0] > W - 110 * K || at[1] < 238 * K || at[1] > 1370 * K) continue;
+    const tilt = ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang;
+    ctx.save();
+    ctx.translate(...at); ctx.rotate(tilt);
+    const label = [...range.name].join(' ');
+    text(label, 0, -10 * K, { size: 31, color: '#6D6150', halo: 'rgba(236,226,201,.93)', align: 'center' });
+    ctx.restore();
+  }
+  for (const gate of S.atlas.gates) {
+    const [x, y] = P(...gate.at);
+    const points = gate.wall.map((at) => P(...at));
+    const size = K * (0.72 + 1.04 * E(CAM.zl, 10, 12.7));
+    atlasPath(points);
+    ctx.strokeStyle = 'rgba(82,60,44,0.32)'; ctx.lineWidth = 10 * size; ctx.stroke();
+    ctx.strokeStyle = '#AA8F6E'; ctx.lineWidth = 6.8 * size; ctx.stroke();
+    ctx.setLineDash([5.2 * size, 4.2 * size]);
+    ctx.strokeStyle = '#55483A'; ctx.lineWidth = 3.3 * size; ctx.stroke(); ctx.setLineDash([]);
+    if (CAM.zl >= 11.8) {
+      for (const [i, [tx, ty]] of points.entries()) {
+        if (i % 3 !== 0 || Math.hypot(tx - x, ty - y) < 30 * size) continue;
+        ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.2 * size;
+        ctx.fillRect(tx - 4.5 * size, ty - 8 * size, 9 * size, 9 * size);
+        ctx.strokeRect(tx - 4.5 * size, ty - 8 * size, 9 * size, 9 * size);
+        ctx.fillStyle = '#6C5846';
+        for (let tooth = -1; tooth <= 1; tooth++) ctx.fillRect(tx + (tooth * 3 - 0.9) * size, ty - 10 * size, 1.8 * size, 2 * size);
+      }
+    }
+    if (x < -40 * K || x > W + 40 * K || y < 242 * K || y > 1380 * K) continue;
+    drawGateTower(x, y, size);
+  }
+  ctx.restore();
+}
+
 function drawGraticule() {
   const degreesOnScreen = VB[2] - VB[0];
   const target = degreesOnScreen / 5;
@@ -813,6 +936,104 @@ function drawSmoke(sm, t) {
   ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(x, y, 26 * sc, 0, 7); ctx.fill();
   ctx.restore();
 }
+function drawAtlasImpactBurst(x, y, age, power, seed) {
+  if (age < 0 || age > 3.05) return;
+  const rnd = mulberry32(seed);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(power * K, power * K);
+  // 焦痕与环形扬尘在地面，火光和烟柱沿画面竖直方向升起。
+  ctx.fillStyle = 'rgba(78,58,36,' + (0.25 * (1 - E(age, 1.85, 3.05))) + ')';
+  ctx.beginPath(); ctx.ellipse(0, 4, 30 + 16 * E(age, 0, 1), 10, 0, 0, 2 * Math.PI); ctx.fill();
+  if (age < 0.55) {
+    const u = age / 0.55, r = 13 + 100 * easeOut(u);
+    ctx.strokeStyle = 'rgba(153,88,43,' + (0.83 * (1 - u)) + ')';
+    ctx.lineWidth = 3.6 * (1 - u) + 0.7;
+    ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.31, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  for (let i = 0; i < 15; i++) {
+    const drift = (rnd() - 0.38) * 61;
+    const spread = rnd() * 18 + 6;
+    const delay = rnd() * 0.32;
+    const rise = 24 + rnd() * 73;
+    const a = age - delay;
+    if (a <= 0) continue;
+    const opacity = E(a, 0, 0.34) * (1 - E(a, 1.38, 2.8));
+    const cx = drift * Math.sqrt(a), cy = -rise * Math.pow(a, 0.79);
+    const radius = spread + a * 16;
+    const cloud = ctx.createRadialGradient(cx - radius * 0.18, cy - radius * 0.12, 0, cx, cy, radius);
+    cloud.addColorStop(0, 'rgba(67,49,39,' + 0.64 * opacity + ')');
+    cloud.addColorStop(0.55, 'rgba(112,92,70,' + 0.48 * opacity + ')');
+    cloud.addColorStop(1, 'rgba(130,109,81,0)');
+    ctx.fillStyle = cloud;
+    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+  }
+  if (age < 0.66) {
+    const u = age / 0.66, r = 18 + 36 * easeOut(u), lift = -17 - u * 34;
+    const fire = ctx.createRadialGradient(0, lift + 4, 0, 0, lift, r);
+    fire.addColorStop(0, 'rgba(255,245,166,' + (1 - u) + ')');
+    fire.addColorStop(0.29, 'rgba(255,196,66,' + (1 - u) + ')');
+    fire.addColorStop(0.58, 'rgba(229,93,28,' + (0.95 * (1 - u)) + ')');
+    fire.addColorStop(1, 'rgba(161,61,21,0)');
+    ctx.fillStyle = fire; ctx.fillRect(-r, lift - r, r * 2, r * 2);
+  }
+  const sparks = mulberry32(seed + 83);
+  if (age < 0.8) {
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 13; i++) {
+      const vx = (sparks() - 0.5) * 185, vy = -40 - sparks() * 190, a = age + 0.04;
+      const px = vx * a, py = vy * a + 118 * a * a;
+      ctx.strokeStyle = 'rgba(218,99,30,' + (0.95 * (1 - E(age, 0.18, 0.8))) + ')';
+      ctx.lineWidth = i % 4 ? 1.8 : 3.2;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      ctx.lineTo(px - vx * 0.043, py - (vy + 236 * a) * 0.043); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawAtlasSalvo(e, x, y, angle, t) {
+  const seconds = t - e.t0;
+  const length = e.t1 - e.t0;
+  const direction = e.faction === 'red' ? -1 : 1;
+  const heavy = e.fire === 'artillery';
+  const pos = (a, b) => [
+    x + (Math.cos(angle) * a - Math.sin(angle) * b) * K,
+    y + (Math.sin(angle) * a + Math.cos(angle) * b) * K,
+  ];
+  const shots = [[0.29, -68, 29], [0.40, -33, -21], [0.52, 24, 20], [0.61, 79, -24]];
+  if (heavy) {
+    const [cx, cy] = pos(195 * direction, 43);
+    ctx.save();
+    ctx.translate(cx, cy); ctx.rotate(angle + (direction === 1 ? Math.PI : 0)); ctx.scale(1.22 * K, 1.22 * K);
+    const opacity = E(seconds, 0.38, 0.85) * (1 - E(seconds, length - 0.52, length));
+    ctx.globalAlpha = opacity;
+    const firing = shots.reduce((a, [time]) => Math.min(a, seconds >= length * time - 0.14 ? seconds - (length * time - 0.14) : Infinity), Infinity);
+    const recoil = firing < 0.23 ? 7 * (1 - E(firing, 0, 0.23)) : 0;
+    ctx.strokeStyle = '#F1E6C9'; ctx.lineWidth = 4;
+    ctx.fillStyle = factionColor(e.faction);
+    ctx.beginPath(); ctx.roundRect(-29 - recoil, -8, 64, 12, 2); ctx.stroke(); ctx.fill();
+    ctx.fillStyle = '#51433A'; ctx.fillRect(-33, 0, 38, 8);
+    ctx.beginPath(); ctx.arc(-10, 7, 12, 0, Math.PI * 2); ctx.stroke(); ctx.fill();
+    ctx.strokeStyle = '#BC9D73'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-18, 7); ctx.lineTo(-2, 7); ctx.moveTo(-10, -1); ctx.lineTo(-10, 15); ctx.stroke();
+    if (firing < 0.17) {
+      const r = 26 + 13 * E(firing, 0, 0.17);
+      const flash = ctx.createRadialGradient(37, -4, 0, 37, -4, r);
+      flash.addColorStop(0, '#FFF1A0');
+      flash.addColorStop(0.35, '#F5AB35');
+      flash.addColorStop(1, 'rgba(219,65,12,0)');
+      ctx.globalAlpha *= 1 - firing / 0.17;
+      ctx.fillStyle = flash; ctx.fillRect(37 - r, -4 - r, r * 2, r * 2);
+    }
+    ctx.restore();
+  }
+  for (const [i, [fraction, dx, dy]] of shots.entries()) {
+    const [px, py] = pos(dx, dy);
+    drawAtlasImpactBurst(px, py, seconds - length * fraction, (heavy ? 1.04 : 0.62) * (i % 2 ? 1 : 0.84), 9409 + i * 121);
+  }
+}
+
 // 固定交战预设。比例和时序只由播放时间与画面尺寸决定。
 function drawEngagement(e, t) {
   if (t < e.t0 || t >= e.t1) return;
@@ -903,6 +1124,11 @@ function drawEngagement(e, t) {
     }
   }
 
+  if (e.fire) {
+    ctx.restore();
+    drawAtlasSalvo(e, x, y, angle, t);
+    return;
+  }
   // 固定种子与时间采样保证同一场景逐帧可复现。
   const rnd = mulberry32(1847);
   for (let hit = 0; hit < 4; hit++) {
@@ -1237,7 +1463,7 @@ window.renderFrame = (t) => {
   drawPaper(); drawHillshade(); drawContours();
   if (cinematic()) drawGraticule();
   drawRivers(); drawRoads(); drawGround(t);
-  if (cinematic()) drawAtlasPlaces(t);
+  if (cinematic()) { drawAtlasTerrain(); drawAtlasLandmarks(); drawAtlasPlaces(t); }
   else drawPlaces();
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();

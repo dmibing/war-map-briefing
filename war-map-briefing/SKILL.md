@@ -13,7 +13,7 @@ description: >-
 ## 制作
 
 1. **查证。** 按 [史实规范](references/facts-and-compliance.md) 写 `sources.md`，让片中的日期、番号、地名与结论可溯源。兵力位置、路线、车辆和战斗标记属于示意。
-2. **填故事。** 同目录写 `episode.json` 和 `story.json`。从 [故事输入](references/story-schema.md) 与 [平型关样例](references/pingxingguan/story.json) 开始。模型填写地理焦点、字幕、史实支持的地图动作和章节类型。实际交战的章节选 `battle` 和对应预设。把背景与事件写进章节，不用空镜凑片长。
+2. **填故事。** 同目录写 `episode.json` 和 `story.json`，新片一律填写 `story.version: 2`。地图配置须交代山脉、战时铁路、关楼与城墙、树木。提供地图数据或说明为什么某类图层不适用于本战场。从 [故事输入](references/story-schema.md) 与 [平型关样例](references/pingxingguan/story.json) 开始。模型填写地理焦点、字幕、史实支持的地图动作和章节类型。实际交战的章节选 `battle`，明确选择冲击或炮火预设。关口入片须有一镜同时看得清关楼和城墙。把背景与事件写进章节，不用空镜凑片长。
 3. **预览。** 运行 `run.mjs <单集目录> --preview`。引擎生成 `scene.json`、执行出画检查并从每章选帧。检查首要地名、字幕与动作是否对得上。需要修改时回到故事或地理配置。生成的场景由引擎重算。
 4. **交付。** 运行 `run.mjs <单集目录>`，确认通过成片自检并看真实 MP4 抽帧。交付 `out/<id>.mp4`、`out/contact.jpg` 与 `sources.md`。对外发布时提醒核对地图审核要求、标注 AI 辅助制作。
 

@@ -50,3 +50,25 @@ test('an advance without a route and a turning point without map evidence are re
     assert.throws(() => buildScene(episode, input));
   }
 });
+
+test('v2 requires map-layer decisions, joined walls and explicit fire presets', () => {
+  const scene = buildScene(episode, story);
+  assert.deepEqual(scene.elements.filter((e) => e.type === 'engagement').map((e) => e.fire), ['artillery', 'impact', 'artillery']);
+  assert.equal(scene.atlas.gates[0].name, '雁门关');
+  assert.throws(() => buildScene({ ...episode, atlas: { ...episode.atlas, railways: [] } }, story), /railways/);
+  const noFire = structuredClone(story);
+  delete noFire.chapters.find((chapter) => chapter.kind === 'battle').engagement.fire;
+  assert.throws(() => buildScene(episode, noFire), /engagement.fire/);
+  const badGate = structuredClone(episode);
+  badGate.atlas.gates[0].wall = [[112.68, 39.12], [112.70, 39.14]];
+  assert.throws(() => buildScene(badGate, story), /城墙折线/);
+});
+
+test('v1 remains compatible without the new map layers or fire fields', () => {
+  const old = structuredClone(story);
+  old.version = 1;
+  for (const chapter of old.chapters) if (chapter.engagement) delete chapter.engagement.fire;
+  const scene = buildScene({ ...episode, atlas: undefined }, old);
+  assert.equal(scene.atlas, undefined);
+  assert.equal(scene.duration, 120);
+});

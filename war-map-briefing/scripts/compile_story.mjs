@@ -103,6 +103,49 @@ function mapPath(value, location, point) {
   return points;
 }
 
+const LAYERS = {
+  ranges: ['name', 'path'],
+  railways: ['name', 'path'],
+  gates: ['name', 'at', 'wall'],
+  woods: ['at', 'radiusKm'],
+};
+
+function compileAtlas(input, point) {
+  fields(input, 'episode.atlas', [...Object.keys(LAYERS), 'omit']);
+  const omissions = input.omit ?? {};
+  fields(omissions, 'episode.atlas.omit', Object.keys(LAYERS));
+  return Object.fromEntries(Object.entries(LAYERS).map(([key, keys]) => {
+    const where = 'episode.atlas.' + key;
+    const features = input[key];
+    const reason = omissions[key];
+    if (reason !== undefined) {
+      if (typeof reason !== 'string' || reason.trim().length < 6) throw new Error(where + ' 缺席时须写明原因');
+      if (features !== undefined) throw new Error(where + ' 不能同时配置图层与省略原因');
+      return [key, []];
+    }
+    if (!Array.isArray(features) || !features.length || features.length > 24) {
+      throw new Error(where + ' 必须提供 1–24 项或在 atlas.omit 说明当地为何不适用');
+    }
+    return [key, features.map((feature, i) => {
+      const at = where + '[' + i + ']';
+      fields(feature, at, keys);
+      if (key === 'woods') {
+        return { at: point(feature.at, at + '.at'), radiusKm: bounded(feature.radiusKm, at + '.radiusKm', 0.3, 18) };
+      }
+      const name = displayText(feature.name, at + '.name', 16);
+      if (key === 'gates') {
+        const anchor = point(feature.at, at + '.at');
+        const wall = mapPath(feature.wall, at + '.wall', point);
+        if (!wall.some(([x, y]) => Math.hypot(x - anchor[0], y - anchor[1]) <= 0.004)) {
+          throw new Error(at + ' 的城墙折线须经过关楼点位');
+        }
+        return { name, at: anchor, wall };
+      }
+      return { name, path: mapPath(feature.path, at + '.path', point) };
+    })];
+  }));
+}
+
 function panelText(value, location, width) {
   if (!Array.isArray(value) || value.length < 1 || value.length > 2) throw new Error(location + ' 需要 1–2 行文字');
   return value.map((line, i) => displayText(line, location + '[' + i + ']', width));
@@ -167,13 +210,15 @@ function compileMotif(input, location, chapter, point) {
   }
 }
 
-function contactCue(input, location, chapter, point) {
-  fields(input, location, ['variant', 'at', 'beat', 'faction']);
+function contactCue(input, location, chapter, point, atlas) {
+  fields(input, location, ['variant', 'at', 'beat', 'faction', ...(atlas ? ['fire'] : [])]);
+  const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery']) : undefined;
   const beat = chapterBeat(input.beat ?? 2, location + '.beat', chapter.count);
   const desiredStart = chapter.t0 + (beat - 1) * BEAT + 1.4 - CONTACT_DURATION * 0.49;
   const t0 = round(Math.max(chapter.t0 + 1.2, Math.min(chapter.contentEnd - CONTACT_DURATION, desiredStart)));
   return {
     type: 'engagement',
+    ...(fire ? { fire } : {}),
     variant: choices(input.variant, location + '.variant', ['front', 'column', 'breach']),
     faction: choices(input.faction ?? 'blue', location + '.faction', ['red', 'blue']),
     at: input.at === undefined ? [...chapter.focus] : point(input.at, location + '.at'),
@@ -197,7 +242,8 @@ function contactPreview(contact, chapterStart) {
 export function buildScene(episode, story) {
   const { point, placeNames } = mapInput(episode);
   fields(story, 'story', ['version', 'title', 'watermark', 'detailZoom', 'legend', 'closing', 'chapters']);
-  if (story.version !== undefined && story.version !== 1) throw new Error('story.version 目前仅支持 1');
+  const version = choices(story.version ?? 1, 'story.version', [1, 2]);
+  const atlas = version === 2 ? compileAtlas(episode.atlas, point) : null;
   const title = displayText(story.title, 'story.title', 15);
   const watermark = displayText(story.watermark ?? '历史地图示意 · 番号与路线为示意', 'story.watermark', 28);
   if (!watermark.includes('示意')) throw new Error('story.watermark 需要带「示意」二字');
@@ -249,7 +295,7 @@ export function buildScene(episode, story) {
       throw new Error(location + ' 的 turning 需要带方向的阵营路线或信息卡');
     }
     if (kind !== 'battle' && input.engagement !== undefined) throw new Error(location + ' 仅 battle 章节可配 engagement');
-    const contact = kind === 'battle' ? contactCue(input.engagement, location + '.engagement', chapter, point) : null;
+    const contact = kind === 'battle' ? contactCue(input.engagement, location + '.engagement', chapter, point, atlas) : null;
 
     if (i === 0) camera.push({ t: 0, center: [...focus], zoom: round(zoom - 0.12) });
     camera.push({ t: round(t0 + CAMERA_SETTLE), center: [...focus], zoom, ease: 'io' });
@@ -270,6 +316,7 @@ export function buildScene(episode, story) {
   return {
     id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + CLOSING,
     geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, watermark,
+    ...(atlas ? { atlas } : {}),
     camera, timestamp, legend: { t0: 0, t1: contentEnd, items: legendItems }, captions, elements, end,
   };
 }
