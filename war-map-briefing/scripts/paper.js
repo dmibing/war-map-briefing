@@ -1,0 +1,780 @@
+// paper.js — 纸质作战地图推演引擎（纯 Canvas 2D，零依赖）
+// 由 render.mjs 通过 CDP 驱动：window.renderFrame(t) 画一帧，window.grab() 返回 JPEG dataURL
+'use strict';
+const Q = new URLSearchParams(location.search);
+const W = +(Q.get('w') || 1080), H = +(Q.get('h') || 1920);
+const K = W / 1080;
+const cv = document.getElementById('c');
+cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+const FONT = '"Noto Sans SC","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif';
+const STYLE = {
+  paper: '#F4F2EC', ink: '#16181C', hl: '#D0021B',
+  river: '#2E7BE6', riverMajor: '#1F5FC4',
+  contour: 'rgba(22,24,28,0.26)', contourIdx: 'rgba(22,24,28,0.44)',
+  road: 'rgba(40,40,40,0.5)', rail: 'rgba(40,40,40,0.65)',
+  card: 'rgba(18,22,30,0.93)', halo: 'rgba(244,242,236,0.92)',
+};
+const FAC = { red: { color: '#C8102E' }, blue: { color: '#1E5FD8' }, dark: { color: '#2B2F36' } };
+
+let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null;
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const E = (t, a, b) => clamp((t - a) / ((b - a) || 1e-9), 0, 1);
+const easeIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+const EZ = { io: easeIO, linear: (x) => x, out: easeOut, in: (x) => x * x * x };
+const mulberry32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const esc = (s) => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+
+const worldSize = (z) => 256 * 2 ** z;
+function merc(lon, lat, z) {
+  const s = worldSize(z), la = lat * Math.PI / 180;
+  return [(lon + 180) / 360 * s, (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * s];
+}
+function P(lon, lat) {
+  const s = CAM.s, la = lat * Math.PI / 180;
+  return [(lon + 180) / 360 * s - CAM.cx + W / 2, (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * s - CAM.cy + H / 2];
+}
+function unproj(x, y) {
+  const s = CAM.s, wx = x - W / 2 + CAM.cx, wy = y - H / 2 + CAM.cy;
+  return [wx / s * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * wy / s))) * 180 / Math.PI];
+}
+function camAt(t) {
+  const Kf = S.camera; let i = 0;
+  while (i < Kf.length - 2 && t > Kf[i + 1].t) i++;
+  const a = Kf[i], b = Kf[i + 1] || a;
+  const u = b === a ? 0 : (EZ[b.ease || 'io'] || easeIO)(E(t, a.t, b.t));
+  const L = (x, y) => x + (y - x) * u;
+  // zoom 是含渲染缩放的实际 zoom（决定取景范围）；zl 是场景里的逻辑 zoom，用来判断地名 / 等高线的显示阈值，
+  // 这样 0.5 倍预览与全尺寸成片显示同样的内容，不会因为缩放而少画地名。
+  return { lon: L(a.center[0], b.center[0]), lat: L(a.center[1], b.center[1]), zoom: L(a.zoom, b.zoom) + Math.log2(K), zl: L(a.zoom, b.zoom) };
+}
+function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function text(str, x, y, o = {}) {
+  const size = (o.size || 28) * K;
+  ctx.font = (o.weight || 700) + ' ' + Math.round(size) + 'px ' + FONT;
+  ctx.textAlign = o.align || 'left'; ctx.textBaseline = o.baseline || 'middle';
+  if (o.halo !== null) { ctx.lineJoin = 'round'; ctx.lineWidth = (o.haloW || 5) * K; ctx.strokeStyle = o.halo || STYLE.halo; ctx.strokeText(str, x, y); }
+  ctx.fillStyle = o.color || STYLE.ink; ctx.fillText(str, x, y);
+  return ctx.measureText(str).width;
+}
+
+function makeTexture() {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); const rnd = mulberry32(20251221);
+  const id = g.createImageData(W, H); const d = id.data;
+  for (let i = 0; i < d.length; i += 4) { const v = rnd(); d[i] = d[i + 1] = d[i + 2] = v < 0.5 ? 0 : 255; d[i + 3] = Math.round(Math.abs(v - 0.5) * 16); }
+  g.putImageData(id, 0, 0);
+  const vg = g.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.75);
+  vg.addColorStop(0, 'rgba(60,50,30,0)'); vg.addColorStop(1, 'rgba(60,50,30,0.10)');
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  return c;
+}
+
+function areaRect(a) { const p0 = P(a.bbox[0], a.bbox[3]), p1 = P(a.bbox[2], a.bbox[1]); return [p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]]; }
+function inView(b) { return !(b[2] < VB[0] || b[0] > VB[2] || b[3] < VB[1] || b[1] > VB[3]); }
+
+function drawPaper() {
+  ctx.fillStyle = STYLE.paper; ctx.fillRect(0, 0, W, H);
+  if (TEX) ctx.drawImage(TEX, 0, 0);
+}
+function clipOutTactical() {
+  const rects = AREAS.slice(1).map(areaRect).filter((r) => r[2] > 0);
+  if (!rects.length) return;
+  ctx.beginPath(); ctx.rect(0, 0, W, H);
+  for (const q of rects) ctx.rect(q[0], q[1], q[2], q[3]);
+  ctx.clip('evenodd');
+}
+function drawHillshade() {
+  for (let pass = 0; pass < 2; pass++) {
+    for (const a of AREAS) {
+      const isBase = a === AREAS[0];
+      if ((pass === 0) !== isBase || !inView(a.bbox)) continue;
+      const r = areaRect(a);
+      ctx.save();
+      if (isBase) clipOutTactical();
+      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.55;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(a.img, r[0], r[1], r[2], r[3]);
+      ctx.restore();
+    }
+  }
+}
+function strokeLines(lines, cull) {
+  const s = CAM.s, ox = CAM.cx - W / 2, oy = CAM.cy - H / 2;
+  ctx.beginPath();
+  for (const ln of lines) {
+    const L = ln.c;
+    if (cull && (ln.x2 < VB[0] || ln.x1 > VB[2] || ln.y2 < VB[1] || ln.y1 > VB[3])) continue;
+    for (let i = 0; i < L.length; i += 2) {
+      const la = L[i + 1] * Math.PI / 180;
+      const x = (L[i] + 180) / 360 * s - ox;
+      const y = (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * s - oy;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+  }
+  ctx.stroke();
+}
+function drawContours() {
+  for (let pass = 0; pass < 2; pass++) {
+    for (const a of AREAS) {
+      const isBase = a === AREAS[0];
+      if ((pass === 0) !== isBase || !inView(a.bbox)) continue;
+      ctx.save();
+      if (isBase) clipOutTactical();
+      for (const g of a.groups) {
+        if (CAM.zl < g.minZoom) continue;
+        ctx.lineWidth = (g.index ? 1.6 : 1.0) * K; ctx.strokeStyle = g.index ? STYLE.contourIdx : STYLE.contour;
+        strokeLines(g.lines, true);
+      }
+      ctx.restore();
+    }
+  }
+}
+function drawRivers() {
+  for (const r of GEO.rivers) {
+    const lines = r.lines.map((L) => ({ c: L }));
+    const w = (r.cls === 'major' ? 4.2 : 3.0) * K * Math.pow(2, (CAM.zl - 9) * 0.35);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = w + 3 * K; strokeLines(lines, false);
+    ctx.strokeStyle = r.cls === 'major' ? STYLE.riverMajor : STYLE.river; ctx.lineWidth = w; strokeLines(lines, false);
+  }
+}
+function drawRoads() {
+  if (!GEO.roads || !GEO.roads.length) return;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = STYLE.road; ctx.lineWidth = 1.1 * K; strokeLines(GEO.roads.filter((r) => r.cls !== 'rail').map((r) => ({ c: r.line })), false);
+  ctx.strokeStyle = STYLE.rail; ctx.lineWidth = 1.6 * K; ctx.setLineDash([10 * K, 6 * K]);
+  strokeLines(GEO.roads.filter((r) => r.cls === 'rail').map((r) => ({ c: r.line })), false);
+  ctx.setLineDash([]);
+}
+const PL = { city: { size: 30, r: 5 }, town: { size: 24, r: 4 }, ferry: { size: 24, r: 4 }, pass: { size: 24, r: 4 }, tactical: { size: 26, r: 5 }, river: { size: 26, r: 0 } };
+function drawPlaces() {
+  const placed = [];
+  for (const p of PLACES) {
+    if (CAM.zl < (p.minZoom || 0)) continue;
+    const [x, y] = P(p.at[0], p.at[1]);
+    if (x < -80 || x > W + 80 || y < -40 || y > H + 40) continue;
+    const st = PL[p.cls] || PL.town;
+    const fs = st.size * K * (p.cls === 'city' ? clamp(1 + (CAM.zl - 9) * 0.06, 0.85, 1.25) : 1);
+    ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
+    const tw = ctx.measureText(p.name).width;
+    const rx = x + (st.r + 6) * K, ry = y - fs * 0.62;
+    const box = [rx - 4, ry - 4, rx + tw + 4, ry + fs * 1.24 + 4];
+    if (placed.some((b) => !(b[2] < box[0] || b[0] > box[2] || b[3] < box[1] || b[1] > box[3]))) continue;
+    placed.push(box);
+    if (st.r) { ctx.fillStyle = STYLE.halo; ctx.beginPath(); ctx.arc(x, y, (st.r + 2.5) * K, 0, 7); ctx.fill(); ctx.fillStyle = p.color || STYLE.ink; ctx.beginPath(); ctx.arc(x, y, st.r * K, 0, 7); ctx.fill(); }
+    text(p.name, rx, y, { size: fs / K, color: p.color || STYLE.ink, haloW: 6 });
+    if (p.note) text(p.note, rx, y + fs * 1.1, { size: 18, weight: 500, color: 'rgba(22,24,28,0.6)', haloW: 4 });
+  }
+}
+
+function pathAt(path, u) {
+  const pts = path.map(([lo, la]) => P(lo, la));
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = cum[cum.length - 1] || 1, target = total * clamp(u, 0, 1);
+  const out = [pts[0]];
+  let tip = pts[0], dir = [1, 0];
+  for (let i = 1; i < pts.length; i++) {
+    dir = [pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]];
+    if (cum[i] <= target) { out.push(pts[i]); tip = pts[i]; continue; }
+    const seg = cum[i] - cum[i - 1] || 1, f = (target - cum[i - 1]) / seg;
+    tip = [pts[i - 1][0] + dir[0] * f, pts[i - 1][1] + dir[1] * f];
+    out.push(tip); break;
+  }
+  const n = Math.hypot(dir[0], dir[1]) || 1;
+  return { pts: out, tip, ang: Math.atan2(dir[1] / n, dir[0] / n) };
+}
+function drawArrow(a, t) {
+  if (t < a.t0) return;
+  const u = easeIO(E(t, a.t0, a.t1 ?? a.t0 + 2));
+  const col = (FAC[a.faction] || FAC.dark).color;
+  const w = (a.width || 9) * K;
+  const { pts, tip, ang } = pathAt(a.path, u);
+  const fade = a.t2 ? 1 - E(t, a.t2, a.t2 + 0.5) : 1;
+  ctx.save(); ctx.globalAlpha = clamp(fade, 0, 1); ctx.lineJoin = 'round'; ctx.lineCap = a.style === 'dashed' ? 'butt' : 'round';
+  const trace = () => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); };
+  if (a.style === 'dashed') ctx.setLineDash([16 * K, 12 * K]);
+  trace(); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = w + 5 * K; ctx.stroke();
+  trace(); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
+  ctx.setLineDash([]);
+  const hs = w * 2.6;
+  ctx.translate(tip[0], tip[1]); ctx.rotate(ang);
+  ctx.beginPath(); ctx.moveTo(hs * 0.55, 0); ctx.lineTo(-hs * 0.45, hs * 0.52); ctx.lineTo(-hs * 0.45, -hs * 0.52); ctx.closePath();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 5 * K; ctx.stroke(); ctx.fillStyle = col; ctx.fill();
+  ctx.restore();
+}
+function unitPos(u, t) {
+  if (!u.move) return u.at;
+  const f = easeIO(E(t, u.move.t0, u.move.t1));
+  const pts = u.move.path, cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const target = cum[cum.length - 1] * f;
+  for (let i = 1; i < pts.length; i++) {
+    if (cum[i] >= target) { const seg = cum[i] - cum[i - 1] || 1, k = (target - cum[i - 1]) / seg; return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k]; }
+  }
+  return pts[pts.length - 1];
+}
+function drawUnit(u, t) {
+  if (t < u.t0 || t > (u.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, u.t0, u.t0 + 0.3)) * (u.t1 ? 1 - E(t, u.t1 - 0.3, u.t1) : 1);
+  const pos = unitPos(u, t), [x, y] = P(pos[0], pos[1]);
+  const col = (FAC[u.faction] || FAC.dark).color;
+  const fs = (u.size || 28) * K;
+  ctx.save(); ctx.translate(x, y); ctx.scale(0.72 + 0.28 * a, 0.72 + 0.28 * a); ctx.globalAlpha = clamp(a, 0, 1);
+  ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
+  const tw = ctx.measureText(u.label).width, bw = tw + 30 * K, bh = fs * 1.75;
+  ctx.shadowColor = 'rgba(0,0,0,0.28)'; ctx.shadowBlur = 12 * K; ctx.shadowOffsetY = 3 * K;
+  ctx.fillStyle = col; roundRect(ctx, -bw / 2, -bh / 2, bw, bh, 7 * K); ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 3 * K; ctx.strokeStyle = '#fff'; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(u.label, 0, K);
+  if (u.sub) text(u.sub, 0, bh / 2 + 20 * K, { size: 22, align: 'center', color: STYLE.ink, haloW: 6 });
+  ctx.restore();
+}
+// 爆炸的随机参数按种子算一次并缓存：同一颗弹每一帧用同一组数，烟柱才不会逐帧乱跳
+const EXP_CACHE = new Map();
+function expParams(e) {
+  const key = (e.seed || 1) + '|' + (e.smoke ?? 1) + '|' + (e.kind || 'shell');
+  let p = EXP_CACHE.get(key);
+  if (p) return p;
+  const rnd = mulberry32(e.seed || 1), n = Math.max(8, Math.round(46 * (e.smoke ?? 1)));
+  const smoke = [];
+  for (let i = 0; i < n; i++) smoke.push({ ang: rnd() * 6.283, d0: 8 + rnd() * 110, r0: 18 + rnd() * 40, al0: 0.2 + rnd() * 0.28, delay: rnd() * 0.4, rise: 30 + rnd() * 60, wob: (rnd() - 0.5) * 34, wf: 0.4 + rnd() * 0.6, ph: rnd() * 6.283 });
+  const rs = mulberry32((e.seed || 1) * 31 + 7), sparks = [];
+  for (let i = 0; i < 14; i++) sparks.push({ ang: rs() * 6.283, sp: 140 + rs() * 260, len: 10 + rs() * 16, a: 0.6 + rs() * 0.4, hue: Math.round(170 + rs() * 60) });
+  p = { smoke, sparks };
+  EXP_CACHE.set(key, p);
+  return p;
+}
+// 地面焦痕：画在河流之上、地名之下，番号和地名不会被盖住
+function drawGround(t) {
+  for (const e of S.explosions || []) {
+    const age = t - e.t, life = e.linger ?? 6;
+    if (age < 0 || age > life) continue;
+    const [x, y] = P(e.at[0], e.at[1]);
+    const sc = (e.scale || 1) * K, r = 62 * sc;
+    const a = 0.34 * (1 - E(age, life * 0.6, life));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(40,34,28,' + a + ')'); g.addColorStop(0.55, 'rgba(40,34,28,' + a * 0.5 + ')'); g.addColorStop(1, 'rgba(40,34,28,0)');
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.6); ctx.translate(-x, -y);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+}
+function drawExplosion(e, t) {
+  const age = t - e.t, life = e.linger ?? 5.2;
+  if (age < 0 || age > life) return;
+  const [x, y] = P(e.at[0], e.at[1]);
+  const sc = (e.scale || 1) * K;
+  const wind = e.wind || [26, -8];
+  const prm = expParams(e);
+  // 1) 冲击波环
+  if (age < 0.55) {
+    const u = age / 0.55, rr = 150 * sc * easeOut(u);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,' + 0.85 * (1 - u) + ')'; ctx.lineWidth = (5 * (1 - u) + 1) * K;
+    ctx.beginPath(); ctx.ellipse(x, y, rr, rr * 0.62, 0, 0, 7); ctx.stroke();
+    ctx.strokeStyle = 'rgba(22,24,28,' + 0.35 * (1 - u) + ')'; ctx.lineWidth = 2 * K;
+    ctx.beginPath(); ctx.ellipse(x, y, rr + 5 * K, (rr + 5 * K) * 0.62, 0, 0, 7); ctx.stroke();
+    ctx.restore();
+  }
+  // 2) 火球：白芯 → 黄 → 橙 → 暗红
+  const fireDur = e.kind === 'fire' ? 1.7 : 1.15;
+  if (age < fireDur) {
+    const u = age / fireDur, k = 1 - u, r = (58 + 92 * easeOut(u)) * sc, cy = y - age * 26 * sc;
+    const g = ctx.createRadialGradient(x, cy, 0, x, cy, r);
+    g.addColorStop(0, 'rgba(255,250,225,' + 0.98 * k + ')');
+    g.addColorStop(0.28, 'rgba(255,206,96,' + 0.9 * k + ')');
+    g.addColorStop(0.6, 'rgba(236,112,28,' + 0.72 * k + ')');
+    g.addColorStop(1, 'rgba(120,30,10,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, cy, r, 0, 7); ctx.fill();
+  }
+  // 3) 火星
+  if (age < 0.75) {
+    const u = age / 0.75;
+    ctx.save(); ctx.lineCap = 'round';
+    for (const s of prm.sparks) {
+      const d = s.sp * sc * easeOut(u) * 0.55, len = s.len * sc * (1 - u * 0.5);
+      const px = x + Math.cos(s.ang) * d, py = y + Math.sin(s.ang) * d * 0.62 - age * 30 * sc;
+      ctx.strokeStyle = 'rgba(255,' + s.hue + ',70,' + (1 - u) * s.a + ')'; ctx.lineWidth = 2.2 * K;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - Math.cos(s.ang) * len, py - Math.sin(s.ang) * len * 0.62); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // 4) 烟柱：上升、扩散、随风飘，由黑转灰
+  const wdx = wind[0] * sc, wdy = wind[1] * sc;
+  for (let i = 0; i < prm.smoke.length; i++) {
+    const s = prm.smoke[i], a2 = age - s.delay;
+    if (a2 < 0) continue;
+    const grow = 0.35 + Math.min(1, a2 / 1.2);
+    const px = x + Math.cos(s.ang) * s.d0 * sc * grow + wdx * a2 * s.wf + s.wob * sc * Math.sin(a2 * 1.7 + s.ph);
+    const py = y + Math.sin(s.ang) * s.d0 * sc * 0.55 * grow - s.rise * sc * a2 * 0.7 + wdy * a2;
+    const r = s.r0 * sc * (0.6 + a2 * 0.42);
+    const al = clamp(s.al0 * Math.min(1, a2 / 0.3) * (1 - E(a2, life * 0.35, life)), 0, 1);
+    if (al <= 0.01) continue;
+    const shade = Math.round(44 + Math.min(1, a2 / 2.0) * 66);
+    const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+    g.addColorStop(0, 'rgba(' + shade + ',' + (shade - 2) + ',' + (shade - 6) + ',' + al + ')');
+    g.addColorStop(1, 'rgba(' + shade + ',' + (shade - 2) + ',' + (shade - 6) + ',0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, r, 0, 7); ctx.fill();
+  }
+}
+function drawCard(c, t) {
+  if (t < c.t0 || t > (c.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, c.t0, c.t0 + 0.35)) * (c.t1 ? 1 - E(t, c.t1 - 0.3, c.t1) : 1);
+  const [x, y] = P(c.at[0], c.at[1]);
+  const fs = 25 * K, lh = 37 * K, pad = 18 * K;
+  ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
+  const w = Math.max(ctx.measureText(c.title).width, ...c.lines.map((l) => ctx.measureText(l).width)) + pad * 2;
+  const h = 48 * K + pad + c.lines.length * lh;
+  let bx = x + 46 * K, by = y - h - 64 * K;
+  bx = clamp(bx, 24 * K, W - w - 24 * K); by = clamp(by, 190 * K, H - h - 420 * K);
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+  ctx.strokeStyle = 'rgba(18,22,30,0.85)'; ctx.lineWidth = 2.5 * K; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(clamp(x, bx + 12 * K, bx + w - 12 * K), by + h); ctx.stroke();
+  ctx.fillStyle = STYLE.card; roundRect(ctx, bx, by, w, h, 9 * K); ctx.fill();
+  ctx.fillStyle = (FAC[c.faction] || FAC.dark).color; roundRect(ctx, bx, by, w, 46 * K, 9 * K); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.font = '700 ' + Math.round(27 * K) + 'px ' + FONT; ctx.fillText(c.title, bx + pad, by + 23 * K);
+  ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
+  c.lines.forEach((l, i) => ctx.fillText(l, bx + pad, by + 48 * K + pad * 0.5 + (i + 0.5) * lh));
+  ctx.restore();
+}
+function drawPulse(p, t) {
+  if (t < p.t0 || t > (p.t1 ?? Infinity)) return;
+  const [x, y] = P(p.at[0], p.at[1]);
+  const col = p.color || STYLE.hl;
+  for (let i = 0; i < 2; i++) {
+    const ph = ((t - p.t0) * 0.9 + i * 0.5) % 1;
+    ctx.strokeStyle = col; ctx.globalAlpha = (1 - ph) * 0.75; ctx.lineWidth = 3.5 * K;
+    ctx.beginPath(); ctx.arc(x, y, (10 + ph * 34) * K, 0, 7); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawRiverGlow(g, t) {
+  if (t < g.t0 || t > (g.t1 ?? Infinity)) return;
+  const r = GEO.rivers.find((x) => x.name === g.name);
+  if (!r) return;
+  const a = E(t, g.t0, g.t0 + 0.5) * (g.t1 ? 1 - E(t, g.t1 - 0.5, g.t1) : 1);
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1) * 0.55; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = g.color || '#5AB0FF'; ctx.lineWidth = (g.width || 16) * K; strokeLines(r.lines.map((L) => ({ c: L })), false);
+  ctx.restore();
+}
+function drawMark(m, t) {
+  if (t < m.t0 || t > (m.t1 ?? Infinity)) return;
+  const [x, y] = P(m.at[0], m.at[1]);
+  text(m.text, x + (m.dx || 0) * K, y + (m.dy ?? -34) * K, { size: m.size || 22, weight: 700, color: 'rgba(22,24,28,0.72)', haloW: 5 });
+}
+function shakeAt(t) {
+  let sx = 0, sy = 0;
+  for (const e of S.explosions || []) {
+    const age = t - e.t;
+    if (age < 0 || age > 0.7) continue;
+    const k = (1 - age / 0.7) * (e.shake ?? 7) * K;
+    const r = mulberry32((e.seed || 1) * 977 + Math.floor(t * 30));
+    sx += (r() - 0.5) * 2 * k; sy += (r() - 0.5) * 2 * k;
+  }
+  return [sx, sy];
+}
+// ---- 步兵小人：阵营只由 faction 决定（red 圆顶钢盔 + 三角旗，blue 平顶钢盔 + 方旗），不靠默认色 ----
+function soldier(x, y, s, ang, col, helmet) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.beginPath(); ctx.ellipse(0, s * 0.52, s * 0.34, s * 0.12, 0, 0, 7); ctx.fill();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.2;
+  ctx.beginPath(); ctx.moveTo(-s * 0.1, s * 0.18); ctx.lineTo(-s * 0.14, s * 0.5); ctx.moveTo(s * 0.1, s * 0.18); ctx.lineTo(s * 0.14, s * 0.5); ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = s * 0.12;
+  ctx.beginPath(); ctx.moveTo(-s * 0.1, s * 0.18); ctx.lineTo(-s * 0.14, s * 0.5); ctx.moveTo(s * 0.1, s * 0.18); ctx.lineTo(s * 0.14, s * 0.5); ctx.stroke();
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.1;
+  roundRect(ctx, -s * 0.2, -s * 0.2, s * 0.4, s * 0.44, s * 0.1); ctx.stroke(); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, -s * 0.34, s * 0.14, 0, 7); ctx.stroke(); ctx.fillStyle = '#F2E4D0'; ctx.fill();
+  ctx.fillStyle = col;
+  if (helmet === 'flat') { roundRect(ctx, -s * 0.2, -s * 0.53, s * 0.4, s * 0.13, s * 0.04); ctx.stroke(); ctx.fill(); }
+  else { ctx.beginPath(); ctx.arc(0, -s * 0.36, s * 0.19, Math.PI, 0); ctx.closePath(); ctx.stroke(); ctx.fill(); }
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.13;
+  ctx.beginPath(); ctx.moveTo(-dx * s * 0.1, -s * 0.02 - dy * s * 0.1); ctx.lineTo(dx * s * 0.62, -s * 0.02 + dy * s * 0.62); ctx.stroke();
+  ctx.strokeStyle = '#2B2F36'; ctx.lineWidth = s * 0.07;
+  ctx.beginPath(); ctx.moveTo(-dx * s * 0.1, -s * 0.02 - dy * s * 0.1); ctx.lineTo(dx * s * 0.62, -s * 0.02 + dy * s * 0.62); ctx.stroke();
+  ctx.restore();
+}
+function drawSquad(q, t) {
+  if (t < q.t0 || t > (q.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, q.t0, q.t0 + 0.4)) * (q.t1 ? 1 - E(t, q.t1 - 0.3, q.t1) : 1);
+  const pos = unitPos(q, t), [x, y] = P(pos[0], pos[1]);
+  const col = (FAC[q.faction] || FAC.dark).color;
+  const s = 44 * K * (q.scale || 1);
+  let ang, dist = 0, tx = 0, ty = 0;
+  if (q.target) { [tx, ty] = P(q.target[0], q.target[1]); ang = Math.atan2(ty - y, tx - x); dist = Math.hypot(tx - x, ty - y); }
+  else ang = ((q.facing ?? 90) - 90) * Math.PI / 180;
+  const n = Math.max(1, q.count || 6), form = q.formation || 'line', gap = s * (q.spacing || 1.15);
+  const px = -Math.sin(ang), py = Math.cos(ang), fx = Math.cos(ang), fy = Math.sin(ang);
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const k = i - (n - 1) / 2;
+    let ox = px * k * gap, oy = py * k * gap;
+    if (form === 'wedge') { ox += fx * Math.abs(k) * gap * 0.55; oy += fy * Math.abs(k) * gap * 0.55; }
+    else if (form === 'column') { const r = Math.floor(i / 2), c = i % 2; ox = px * (c - 0.5) * gap - fx * r * gap * 0.9; oy = py * (c - 0.5) * gap - fy * r * gap * 0.9; }
+    pts.push([x + ox, y + oy]);
+  }
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+  const helmet = q.faction === 'blue' ? 'flat' : 'round';
+  for (const [sx, sy] of pts) soldier(sx, sy, s, ang, col, helmet);
+  if (q.fire) {
+    const period = q.interval || 0.5;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < pts.length; i++) {
+      const ph = ((t - q.t0) / period + i * 0.37) % 1;
+      const [sx, sy] = pts[i];
+      const mx = sx + fx * s * 0.62, my = sy - s * 0.02 + fy * s * 0.62;
+      if (ph < 0.18) {
+        const k = 1 - ph / 0.18;
+        ctx.fillStyle = 'rgba(255,220,120,' + 0.95 * k + ')'; ctx.beginPath(); ctx.arc(mx, my, s * 0.24 * (0.6 + k * 0.6), 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,' + 0.9 * k + ')'; ctx.beginPath(); ctx.arc(mx, my, s * 0.1, 0, 7); ctx.fill();
+      }
+      const reach = dist > 0 ? dist : 300 * K;
+      const head = ph * reach, tail = Math.max(0, head - s * 1.7);
+      ctx.strokeStyle = 'rgba(255,236,170,0.85)'; ctx.lineWidth = 2.2 * K;
+      ctx.beginPath(); ctx.moveTo(mx + fx * tail, my + fy * tail); ctx.lineTo(mx + fx * head, my + fy * head); ctx.stroke();
+      if (dist > 0 && ph > 0.86) {
+        const k = (ph - 0.86) / 0.14;
+        ctx.fillStyle = 'rgba(60,54,46,' + 0.4 * (1 - k) + ')'; ctx.beginPath(); ctx.arc(tx + (i % 3 - 1) * 14 * K, ty + (i % 2) * 10 * K, (6 + k * 12) * K, 0, 7); ctx.fill();
+      }
+    }
+  }
+  // 队旗：形状也区分阵营，色觉差异的观众也能分清
+  const fy0 = y - s * 1.25;
+  ctx.strokeStyle = STYLE.ink; ctx.lineWidth = 3 * K; ctx.beginPath(); ctx.moveTo(x, fy0 + s * 0.3); ctx.lineTo(x, fy0 - s * 0.7); ctx.stroke();
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * K;
+  if (q.faction === 'blue') { ctx.beginPath(); ctx.rect(x, fy0 - s * 0.7, s * 0.62, s * 0.42); ctx.stroke(); ctx.fill(); }
+  else { ctx.beginPath(); ctx.moveTo(x, fy0 - s * 0.7); ctx.lineTo(x + s * 0.68, fy0 - s * 0.48); ctx.lineTo(x, fy0 - s * 0.26); ctx.closePath(); ctx.stroke(); ctx.fill(); }
+  if (q.label) text(q.label, x, fy0 - s * 0.95, { size: 22, weight: 700, align: 'center', haloW: 5 });
+  ctx.restore();
+}
+// ---- 浮桥 / 栈桥：从 from 向 to 逐段铺开 ----
+function drawBridge(b, t) {
+  if (t < b.t0 || t > (b.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, b.t0, b.t0 + 0.4)) * (b.t1 ? 1 - E(t, b.t1 - 0.3, b.t1) : 1);
+  const u = easeIO(E(t, b.t0, b.t0 + (b.build ?? 3)));
+  const [x0, y0] = P(b.from[0], b.from[1]), [x1, y1] = P(b.to[0], b.to[1]);
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 1) return;
+  const dx = (x1 - x0) / len, dy = (y1 - y0) / len, nx = -dy, ny = dx;
+  const w = (b.width || 22) * K, cur = len * u;
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.lineCap = 'butt';
+  const seg = () => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + dx * cur, y0 + dy * cur); ctx.stroke(); };
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.lineWidth = w + 6 * K; seg();
+  ctx.strokeStyle = b.style === 'timber' ? '#B89468' : '#B48A5A'; ctx.lineWidth = w; seg();
+  ctx.strokeStyle = 'rgba(40,32,24,0.85)'; ctx.lineWidth = 2.2 * K;
+  for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x0 + nx * w / 2 * sgn, y0 + ny * w / 2 * sgn); ctx.lineTo(x0 + dx * cur + nx * w / 2 * sgn, y0 + dy * cur + ny * w / 2 * sgn); ctx.stroke(); }
+  ctx.strokeStyle = 'rgba(20,20,20,0.35)'; ctx.lineWidth = 1.6 * K;
+  for (let d = 6 * K; d < cur; d += 11 * K) { const qx = x0 + dx * d, qy = y0 + dy * d; ctx.beginPath(); ctx.moveTo(qx - nx * w / 2, qy - ny * w / 2); ctx.lineTo(qx + nx * w / 2, qy + ny * w / 2); ctx.stroke(); }
+  if (b.style !== 'timber') {
+    for (let d = w * 1.2; d < cur; d += w * 2.6) {
+      ctx.save(); ctx.translate(x0 + dx * d, y0 + dy * d); ctx.rotate(Math.atan2(dy, dx) + Math.PI / 2);
+      ctx.fillStyle = '#4A5058'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.4 * K;
+      ctx.beginPath(); ctx.ellipse(0, 0, w * 0.34, w * 0.95, 0, 0, 7); ctx.stroke(); ctx.fill();
+      ctx.restore();
+    }
+  }
+  if (u < 1) { ctx.fillStyle = 'rgba(255,210,110,0.95)'; ctx.beginPath(); ctx.arc(x0 + dx * cur, y0 + dy * cur, 7 * K, 0, 7); ctx.fill(); }
+  if (b.label) text(b.label, x0 + dx * len * 0.5 + nx * (w + 16 * K), y0 + dy * len * 0.5 + ny * (w + 16 * K), { size: 22, weight: 700, color: 'rgba(22,24,28,0.82)', haloW: 5 });
+  ctx.restore();
+}
+// ---- 城墙：城垛 + 城门 + 旗，stateAt 之后换旗并留焦痕 ----
+function drawWall(wl, t) {
+  if (t < wl.t0 || t > (wl.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, wl.t0, wl.t0 + 0.4)) * (wl.t1 ? 1 - E(t, wl.t1 - 0.3, wl.t1) : 1);
+  const [x, y] = P(wl.at[0], wl.at[1]);
+  const s = 84 * K * (wl.size || 1), ww = s * 1.5, wh = s * 0.78;
+  const fallen = wl.fallenTo && wl.stateAt !== undefined && t >= wl.stateAt;
+  const col = (FAC[fallen ? wl.fallenTo : wl.owner] || FAC.dark).color;
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.translate(x, y);
+  ctx.fillStyle = '#EDE7DA'; ctx.strokeStyle = STYLE.ink; ctx.lineWidth = 3 * K; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.rect(-ww / 2, -wh / 2, ww, wh); ctx.fill(); ctx.stroke();
+  const n = 5, cw = ww / (n * 2 - 1);
+  for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.rect(-ww / 2 + i * 2 * cw, -wh / 2 - cw * 0.7, cw, cw * 0.7); ctx.fill(); ctx.stroke(); }
+  ctx.fillStyle = STYLE.ink; ctx.beginPath(); ctx.moveTo(-s * 0.2, wh / 2); ctx.lineTo(-s * 0.2, wh * 0.05); ctx.arc(0, wh * 0.05, s * 0.2, Math.PI, 0); ctx.lineTo(s * 0.2, wh / 2); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(22,24,28,0.28)'; ctx.lineWidth = 1.5 * K;
+  for (let r = 1; r < 3; r++) { const yy = -wh / 2 + (wh / 3) * r; ctx.beginPath(); ctx.moveTo(-ww / 2 + 4 * K, yy); ctx.lineTo(ww / 2 - 4 * K, yy); ctx.stroke(); }
+  if (fallen) { const k = E(t, wl.stateAt, wl.stateAt + 0.5); ctx.fillStyle = 'rgba(40,34,28,' + 0.3 * k + ')'; ctx.beginPath(); ctx.ellipse(0, 0, ww * 0.62, wh * 0.72, 0, 0, 7); ctx.fill(); }
+  const fy = -wh / 2 - cw * 0.7;
+  ctx.strokeStyle = STYLE.ink; ctx.lineWidth = 3 * K; ctx.beginPath(); ctx.moveTo(0, fy); ctx.lineTo(0, fy - s * 0.62); ctx.stroke();
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * K;
+  ctx.beginPath(); ctx.moveTo(0, fy - s * 0.62); ctx.lineTo(s * 0.44, fy - s * 0.48); ctx.lineTo(0, fy - s * 0.34); ctx.closePath(); ctx.stroke(); ctx.fill();
+  if (wl.label) text(wl.label, 0, wh / 2 + s * 0.42, { size: 24, weight: 700, align: 'center', haloW: 5 });
+  ctx.restore();
+}
+// ---- 战壕 / 阵地线：锯齿线，可带火力点 ----
+function drawTrench(tr, t) {
+  if (t < tr.t0 || t > (tr.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, tr.t0, tr.t0 + 0.5)) * (tr.t1 ? 1 - E(t, tr.t1 - 0.3, tr.t1) : 1);
+  const col = (FAC[tr.faction] || FAC.dark).color;
+  const pts = tr.path.map(([lo, la]) => P(lo, la));
+  const zz = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const len = Math.hypot(x1 - x0, y1 - y0) || 1, n = Math.max(2, Math.round(len / (20 * K)));
+    const nx = -(y1 - y0) / len, ny = (x1 - x0) / len;
+    for (let k = 0; k < n; k++) { const u = k / n, o = (k % 2 ? 9 : -9) * K; zz.push([x0 + (x1 - x0) * u + nx * o, y0 + (y1 - y0) * u + ny * o]); }
+  }
+  zz.push(pts[pts.length - 1]);
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const stroke = (c, w) => { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); zz.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.stroke(); };
+  stroke('rgba(255,255,255,0.92)', 11 * K); stroke(col, 6 * K);
+  if (tr.fire && zz.length > 3) {
+    const period = tr.interval || 0.8;
+    for (let i = 0; i < Math.min(4, zz.length); i++) {
+      const ph = ((t - tr.t0) / period + i * 0.29) % 1;
+      if (ph > 0.2) continue;
+      const p = zz[Math.floor((i + 0.5) * zz.length / Math.min(4, zz.length))], k = 1 - ph / 0.2;
+      ctx.fillStyle = 'rgba(255,220,120,' + 0.95 * k + ')'; ctx.beginPath(); ctx.arc(p[0], p[1], 9 * K * (0.6 + k * 0.6), 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,' + 0.9 * k + ')'; ctx.beginPath(); ctx.arc(p[0], p[1], 4 * K, 0, 7); ctx.fill();
+    }
+  }
+  if (tr.label) text(tr.label, zz[0][0], zz[0][1] - 22 * K, { size: 22, weight: 700, align: 'center', haloW: 5 });
+  ctx.restore();
+}
+// ---- 炮位：炮口火光 + 后坐 + 抛物线弹道 + 落点尘柱 ----
+function drawArtillery(g, t) {
+  if (t < g.t0 || t > (g.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, g.t0, g.t0 + 0.4)) * (g.t1 ? 1 - E(t, g.t1 - 0.3, g.t1) : 1);
+  const [x, y] = P(g.at[0], g.at[1]);
+  const col = (FAC[g.faction] || FAC.dark).color;
+  let ang = ((g.facing ?? 45) - 90) * Math.PI / 180, dist = 0, tx = 0, ty = 0;
+  if (g.target) { [tx, ty] = P(g.target[0], g.target[1]); ang = Math.atan2(ty - y, tx - x); dist = Math.hypot(tx - x, ty - y); }
+  const s = 46 * K * (g.scale || 1), period = g.interval || 1.6;
+  const ph = g.fire ? ((t - g.t0) / period) % 1 : 1;
+  const recoil = ph < 0.12 ? (1 - ph / 0.12) * s * 0.35 : 0;
+  const arc = Math.min(120 * K, dist * 0.28);
+  if (g.fire && dist > 0 && ph >= 0.12 && ph <= 0.92) {
+    const u = E(ph, 0.12, 0.92);
+    ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+    ctx.strokeStyle = 'rgba(40,40,40,0.55)'; ctx.lineWidth = 2 * K; ctx.setLineDash([6 * K, 6 * K]);
+    ctx.beginPath();
+    for (let k = 0; k <= 14; k++) { const v = k / 14 * u, qx = x + Math.cos(ang) * dist * v, qy = y + Math.sin(ang) * dist * v - Math.sin(v * Math.PI) * arc; if (k) ctx.lineTo(qx, qy); else ctx.moveTo(qx, qy); }
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#2B2F36'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * K;
+    ctx.beginPath(); ctx.arc(x + Math.cos(ang) * dist * u, y + Math.sin(ang) * dist * u - Math.sin(u * Math.PI) * arc, 5 * K, 0, 7); ctx.stroke(); ctx.fill();
+    ctx.restore();
+  }
+  if (g.fire && dist > 0 && ph > 0.92) {
+    const k = E(ph, 0.92, 1);
+    ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+    for (let i = 0; i < 5; i++) { const o = (i - 2) * 9 * K; ctx.fillStyle = 'rgba(60,54,46,' + 0.42 * (1 - k) + ')'; ctx.beginPath(); ctx.arc(tx + o, ty - k * 34 * K - Math.abs(o) * 0.3, (10 + k * 16) * K, 0, 7); ctx.fill(); }
+    ctx.restore();
+  }
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.translate(x, y); ctx.rotate(ang); ctx.lineCap = 'round';
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.3; ctx.beginPath(); ctx.moveTo(-s * 0.1 - recoil, 0); ctx.lineTo(s * 0.95 - recoil, 0); ctx.stroke();
+  ctx.strokeStyle = '#2B2F36'; ctx.lineWidth = s * 0.18; ctx.beginPath(); ctx.moveTo(-s * 0.1 - recoil, 0); ctx.lineTo(s * 0.95 - recoil, 0); ctx.stroke();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.22; ctx.beginPath(); ctx.moveTo(-s * 0.55, s * 0.3); ctx.lineTo(0, 0); ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = s * 0.13; ctx.beginPath(); ctx.moveTo(-s * 0.55, s * 0.3); ctx.lineTo(0, 0); ctx.stroke();
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * K;
+  ctx.beginPath(); ctx.arc(-s * 0.05, 0, s * 0.36, 0, 7); ctx.stroke(); ctx.fill();
+  ctx.fillStyle = '#EDE7DA'; ctx.beginPath(); ctx.arc(-s * 0.05, 0, s * 0.12, 0, 7); ctx.fill();
+  if (ph < 0.12) {
+    const k = 1 - ph / 0.12;
+    ctx.fillStyle = 'rgba(255,214,110,' + 0.95 * k + ')'; ctx.beginPath(); ctx.arc(s * 1.05, 0, s * 0.5 * (0.5 + k), 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,' + 0.9 * k + ')'; ctx.beginPath(); ctx.arc(s * 1.05, 0, s * 0.22, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+// ---- 持续烟柱：城头 / 阵地起火，循环上升 ----
+function drawSmoke(sm, t) {
+  if (t < sm.t0 || t > (sm.t1 ?? Infinity)) return;
+  const a = E(t, sm.t0, sm.t0 + 0.8) * (sm.t1 ? 1 - E(t, sm.t1 - 0.8, sm.t1) : 1);
+  const [x, y] = P(sm.at[0], sm.at[1]);
+  const sc = (sm.scale || 1) * K, wind = sm.wind || [30, -10], n = 28, life = 4.5;
+  ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+  for (let i = 0; i < n; i++) {
+    const ph = ((t - sm.t0) / life + i / n) % 1, age = ph * life;
+    const px = x + wind[0] * sc * age * (0.5 + (i % 5) * 0.12) + Math.sin(age * 1.3 + i * 2.1) * 14 * sc;
+    const py = y - age * (34 + (i % 4) * 9) * sc;
+    const r = (18 + age * 19) * sc, al = 0.62 * Math.min(1, age / 0.5) * (1 - ph), shade = Math.round(40 + ph * 66);
+    const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+    g.addColorStop(0, 'rgba(' + shade + ',' + shade + ',' + (shade - 4) + ',' + al + ')');
+    g.addColorStop(1, 'rgba(' + shade + ',' + shade + ',' + (shade - 4) + ',0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, r, 0, 7); ctx.fill();
+  }
+  const fl = 0.7 + 0.3 * Math.sin(t * 9 + (sm.seed || 1));
+  const g2 = ctx.createRadialGradient(x, y, 0, x, y, 26 * sc);
+  g2.addColorStop(0, 'rgba(255,220,130,' + 0.85 * fl + ')'); g2.addColorStop(0.5, 'rgba(240,120,30,' + 0.6 * fl + ')'); g2.addColorStop(1, 'rgba(240,120,30,0)');
+  ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(x, y, 26 * sc, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawElements(t) {
+  const el = S.elements || [];
+  for (const e of el) if (e.type === 'riverGlow') drawRiverGlow(e, t);
+  for (const e of el) if (e.type === 'trench') drawTrench(e, t);
+  for (const e of el) if (e.type === 'bridge') drawBridge(e, t);
+  for (const e of el) if (e.type === 'wall') drawWall(e, t);
+  for (const e of el) if (e.type === 'arrow') drawArrow(e, t);
+  for (const e of el) if (e.type === 'pulse') drawPulse(e, t);
+  for (const e of el) if (e.type === 'mark') drawMark(e, t);
+  for (const e of el) if (e.type === 'artillery') drawArtillery(e, t);
+  for (const e of el) if (e.type === 'squad') drawSquad(e, t);
+  for (const e of el) if (e.type === 'smoke') drawSmoke(e, t);
+  for (const e of S.explosions || []) drawExplosion(e, t);
+  for (const e of el) if (e.type === 'unit') drawUnit(e, t);
+  for (const e of el) if (e.type === 'card') drawCard(e, t);
+}
+function richLine(str, hl, cx, y, size) {
+  const re = hl.length ? new RegExp('(' + hl.map(esc).join('|') + ')', 'g') : null;
+  const parts = re ? str.split(re).filter((s) => s !== '') : [str];
+  ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
+  const ws = parts.map((p) => ctx.measureText(p).width);
+  let x = cx - ws.reduce((a, b) => a + b, 0) / 2;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  parts.forEach((p, i) => {
+    const isHl = re && hl.includes(p);
+    ctx.lineWidth = 9 * K; ctx.strokeStyle = 'rgba(250,249,245,0.96)'; ctx.strokeText(p, x, y);
+    ctx.fillStyle = isHl ? STYLE.hl : STYLE.ink; ctx.fillText(p, x, y);
+    x += ws[i];
+  });
+}
+function drawHUD(t) {
+  const ts = (S.timestamp || []).find((x) => t >= x.t0 && t < x.t1);
+  if (ts) {
+    const w = text(ts.text, 46 * K, 96 * K, { size: 46, weight: 900, haloW: 7 });
+    ctx.fillStyle = STYLE.ink; ctx.fillRect(46 * K, 128 * K, w, 3.5 * K);
+    if (S.watermark) text(S.watermark, 46 * K, 158 * K, { size: 21, weight: 500, color: 'rgba(22,24,28,0.55)', haloW: 4 });
+  }
+  const lg = S.legend;
+  if (lg && t >= lg.t0 && t <= (lg.t1 ?? Infinity)) {
+    const a = easeOut(E(t, lg.t0, lg.t0 + 0.4)) * (lg.t1 ? 1 - E(t, lg.t1 - 0.3, lg.t1) : 1);
+    const fs = 24 * K, rowH = 42 * K, pad = 16 * K;
+    ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+    ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
+    const w = Math.max(...lg.items.map((it) => ctx.measureText(it.label).width + (it.strength ? ctx.measureText(it.strength).width + 14 * K : 0))) + 110 * K;
+    const h = pad * 2 + lg.items.length * rowH, x = W - w - 40 * K, y = 72 * K;
+    ctx.fillStyle = 'rgba(255,255,255,0.92)'; roundRect(ctx, x, y, w, h, 8 * K); ctx.fill();
+    ctx.strokeStyle = 'rgba(22,24,28,0.28)'; ctx.lineWidth = 1.5 * K; ctx.stroke();
+    lg.items.forEach((it, i) => {
+      const yy = y + pad + (i + 0.5) * rowH;
+      ctx.fillStyle = it.color; ctx.fillRect(x + pad, yy - 8 * K, 36 * K, 16 * K);
+      ctx.fillStyle = STYLE.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(it.label, x + pad + 48 * K, yy);
+      if (it.strength) { ctx.textAlign = 'right'; ctx.fillStyle = it.color; ctx.fillText(it.strength, x + w - pad, yy); }
+    });
+    ctx.restore();
+  }
+  const c = (S.captions || []).find((x) => t >= x.t0 && t < x.t1);
+  if (c) {
+    const a = E(t, c.t0, c.t0 + 0.16) * (1 - E(t, c.t1 - 0.14, c.t1));
+    const size = (c.size || 62) * K, y0 = (S.captionY || 1250) * K;
+    ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+    c.lines.forEach((ln, i) => richLine(ln, c.hl || [], W / 2, y0 + i * size * 1.3, size));
+    ctx.restore();
+  }
+  const e = S.end;
+  if (e && t >= e.t0) {
+    const u = easeIO(E(t, e.t0, e.t0 + 0.9));
+    ctx.fillStyle = 'rgba(10,12,16,' + (e.dim ?? 0.74) * u + ')'; ctx.fillRect(0, 0, W, H);
+    let y = (e.y || 760) * K;
+    if (e.stats) {
+      const pw = 720 * K, ph = 40 * K + e.stats.length * 76 * K, px = (W - pw) / 2, py = y;
+      ctx.save(); ctx.globalAlpha = u;
+      ctx.fillStyle = 'rgba(18,22,30,0.9)'; roundRect(ctx, px, py, pw, ph, 12 * K); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1.5 * K; ctx.stroke();
+      e.stats.forEach((s, i) => {
+        const yy = py + 20 * K + (i + 0.5) * 76 * K;
+        ctx.font = '700 ' + Math.round(30 * K) + 'px ' + FONT; ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(s.label, px + 36 * K, yy);
+        ctx.font = '900 ' + Math.round(52 * K) + 'px ' + FONT; ctx.fillStyle = s.color || STYLE.hl; ctx.textAlign = 'right';
+        ctx.fillText(s.value, px + pw - 36 * K, yy);
+      });
+      ctx.restore();
+      y += ph + 90 * K;
+    }
+    if (e.line) { ctx.save(); ctx.globalAlpha = u; text(e.line, W / 2, y, { size: e.lineSize || 58, weight: 900, align: 'center', color: '#fff', halo: null }); ctx.restore(); }
+    if (e.sub) { ctx.save(); ctx.globalAlpha = u * 0.8; text(e.sub, W / 2, y + 90 * K, { size: 26, weight: 500, align: 'center', color: 'rgba(255,255,255,0.8)', halo: null }); ctx.restore(); }
+  }
+}
+
+window.renderFrame = (t) => {
+  const c = camAt(t);
+  CAM = { z: c.zoom, zl: c.zl, s: worldSize(c.zoom) };
+  const [cx, cy] = merc(c.lon, c.lat, CAM.z);
+  CAM.cx = cx; CAM.cy = cy;
+  const a = unproj(-60, -60), b = unproj(W + 60, H + 60);
+  VB = [a[0], b[1], b[0], a[1]];
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  drawPaper(); drawHillshade(); drawContours(); drawRivers(); drawRoads(); drawGround(t); drawPlaces();
+  const sh = shakeAt(t);
+  ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
+  drawHUD(t);
+  return true;
+};
+window.grab = (q) => cv.toDataURL('image/jpeg', q || 0.92);
+
+// ---- 成片直出：WebCodecs H.264 编码（样本交给 encode.mjs 封装成 MP4，不经过 JPEG 与 ffmpeg） ----
+let ENC = null;
+const toB64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const toU8 = (d) => (d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+window.encoderSetup = async (bitrate) => {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return { ok: false, reason: '浏览器不支持 WebCodecs' };
+  for (const hardwareAcceleration of ['no-preference', 'prefer-software']) {
+    for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.420028']) {
+      const cfg = { codec, width: W, height: H, bitrate, framerate: S.fps, latencyMode: 'quality', avc: { format: 'avc' }, hardwareAcceleration };
+      try {
+        if (!(await VideoEncoder.isConfigSupported(cfg)).supported) continue;
+        const st = { enc: null, queue: [], avcC: null, colorSpace: null, err: null };
+        st.enc = new VideoEncoder({
+          output: (chunk, meta) => {
+            const dc = meta && meta.decoderConfig;
+            if (dc && dc.description && !st.avcC) st.avcC = toU8(dc.description);
+            if (dc && dc.colorSpace && !st.colorSpace) st.colorSpace = { primaries: dc.colorSpace.primaries, transfer: dc.colorSpace.transfer, matrix: dc.colorSpace.matrix, fullRange: dc.colorSpace.fullRange };
+            const buf = new Uint8Array(chunk.byteLength); chunk.copyTo(buf);
+            st.queue.push({ ts: chunk.timestamp, key: chunk.type === 'key', b64: toB64(buf) });
+          },
+          error: (e) => { st.err = e; },
+        });
+        st.enc.configure(cfg);
+        ENC = st;
+        return { ok: true, codec, hardwareAcceleration };
+      } catch (e) { /* 换下一个配置 */ }
+    }
+  }
+  return { ok: false, reason: '没有可用的 H.264 编码配置' };
+};
+window.encoderFrame = async (i, base) => {
+  const st = ENC;
+  if (!st) throw new Error('编码器未初始化');
+  if (st.err) throw st.err;
+  window.renderFrame(i / S.fps);
+  const vf = new VideoFrame(cv, { timestamp: Math.round((i - base) * 1e6 / S.fps), duration: Math.round(1e6 / S.fps) });
+  st.enc.encode(vf, { keyFrame: (i - base) % (S.fps * 2) === 0 });
+  vf.close();
+  while (st.enc.encodeQueueSize > 2) await new Promise((r) => setTimeout(r, 2));
+  return st.queue.length;
+};
+window.encoderTake = () => {
+  const st = ENC;
+  return { chunks: st.queue.splice(0), avcC: st.avcC ? toB64(st.avcC) : null, colorSpace: st.colorSpace, err: st.err ? String(st.err) : null };
+};
+window.encoderFinish = async () => { await ENC.enc.flush(); ENC.enc.close(); return window.encoderTake(); };
+
+
+(async function init() {
+  const sceneUrl = Q.get('scene');
+  S = await (await fetch(sceneUrl)).json();
+  const geoUrl = new URL(S.geo, new URL(sceneUrl, location.href));
+  GEO = await (await fetch(geoUrl)).json();
+  AREAS = await Promise.all(GEO.areas.map(async (a) => {
+    const img = new Image(); img.src = new URL(a.hillshade, geoUrl).href; await img.decode();
+    const maxStep = Math.max(...a.contours.map((c) => c.step));
+    const groups = a.contours.map((c) => ({
+      step: c.step, minZoom: c.minZoom, index: c.step === maxStep,
+      lines: c.lines.map((L) => { let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9; for (let i = 0; i < L.length; i += 2) { if (L[i] < x1) x1 = L[i]; if (L[i] > x2) x2 = L[i]; if (L[i + 1] < y1) y1 = L[i + 1]; if (L[i + 1] > y2) y2 = L[i + 1]; } return { c: L, x1, y1, x2, y2 }; }),
+    }));
+    return { ...a, img, groups };
+  }));
+  AREAS.sort((p, q) => p.z - q.z);
+  PLACES = GEO.places || [];
+  await document.fonts.load('700 40px "Noto Sans SC"', '沙盘推演');
+  await document.fonts.load('900 40px "Noto Sans SC"', '沙盘推演');
+  TEX = makeTexture();
+  window.READY = true;
+})().catch((e) => { window.INIT_ERROR = String(e && e.stack || e); });
