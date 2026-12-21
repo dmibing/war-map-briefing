@@ -94,6 +94,7 @@ if (S.legend && !(Array.isArray(S.legend.items) && S.legend.items.length)) err('
 
 // 元素
 const TYPES = {
+  engagement: ['at', 't0', 't1'],
   arrow: ['path', 't0'], unit: ['label', 't0'], card: ['at', 'title', 'lines', 't0'], pulse: ['at', 't0'], riverGlow: ['name', 't0'], mark: ['at', 'text', 't0'],
   squad: ['faction', 'at', 't0'], trench: ['faction', 'path', 't0'], artillery: ['faction', 'at', 't0'], bridge: ['from', 'to', 't0'], wall: ['owner', 'at', 't0'], smoke: ['at', 't0'],
 };
@@ -105,6 +106,8 @@ for (const [i, e] of els.entries()) {
   const need = TYPES[e.type];
   if (!need) { err('elements[' + i + '] 的 type=' + e.type + ' 不认识'); continue; }
   for (const k of need) if (e[k] === undefined || e[k] === null || e[k] === '') { err('elements[' + i + ']（' + e.type + '）缺 ' + k); }
+  if (e.type === 'engagement' && e.variant !== undefined && !['front', 'column', 'breach'].includes(e.variant)) err('engagement.variant 需为 front / column / breach');
+  if (e.type === 'engagement' && (!(e.t0 >= 0 && e.t1 <= duration) || e.t1 - e.t0 < 4 || e.t1 - e.t0 > 9)) err('engagement 预设须在片长内持续 4–9 秒');
   if (!num(e.t0)) { err('elements[' + i + ']（' + e.type + '）缺 t0'); continue; }
   for (const k of ['t1', 't2']) if (e[k] !== undefined && !(num(e[k]) && e[k] > e.t0)) err('elements[' + i + ']（' + e.type + '）的 ' + k + ' 必须大于 t0');
   if (e.faction !== undefined && !FACTIONS.includes(e.faction)) warn('elements[' + i + '] 的 faction=' + e.faction + ' 不在 red / blue / dark 里，会按 dark 画');
@@ -234,7 +237,7 @@ if (GEO && Array.isArray(GEO.places) && GEO.places.length && cam.length >= 2) {
 }
 
 // 示意与出处
-const schematic = els.some((e) => ['unit', 'arrow', 'mark', 'squad', 'trench', 'artillery'].includes(e.type));
+const schematic = els.some((e) => ['engagement', 'unit', 'arrow', 'mark', 'squad', 'trench', 'artillery'].includes(e.type));
 if (schematic && !String(S.watermark || '').includes('示意')) err('画面里有番号 / 箭头 / 标注，watermark 必须带「示意」二字');
 if (!fs.existsSync(path.join(epDir, 'sources.md'))) (briefing ? err : warn)('单集目录里没有 sources.md：上屏的事实需要可追溯');
 
@@ -262,13 +265,30 @@ if (briefing) {
       return xy && xy[0] >= 0 && xy[0] <= W && xy[1] >= 220 && xy[1] < H;
     };
     const events = [];
+    const engagements = els.filter((e) => e.type === 'engagement');
+    const belongsTo = (chapter, cue) => cue.t0 >= chapter.t0 && cue.t1 <= chapter.t1;
+    for (const chapter of ts) {
+      if (chapter.kind === 'battle' && !engagements.some((cue) => belongsTo(chapter, cue))) {
+        err('交战章节「' + chapter.chapter + '」需要一个完整的 engagement 预设，静态番号和烟尘无法替代');
+      }
+    }
+    for (const cue of engagements) {
+      if (!ts.some((chapter) => belongsTo(chapter, cue) && chapter.kind === 'battle')) {
+        err('engagement 须完整落在标有 kind: battle 的章节内');
+      }
+      const t = cue.t0 + 0.49 * (cue.t1 - cue.t0);
+      const xy = project(t, cue.at);
+      if (!xy || xy[0] < W * 0.25 || xy[0] > W * 0.75 || xy[1] < H * 0.25 || xy[1] > H * 0.65) {
+        err('engagement 在 ' + t.toFixed(1) + ' 秒未给左右双方标记留足画面空间');
+      }
+    }
     for (const e of els) {
       if (e.type === 'arrow') {
         events.push({ start: e.t0, stop: e.t1 ?? e.t0 + 2, points: e.path });
       } else if (e.move) {
         events.push({ start: Math.max(e.t0, e.move.t0), stop: Math.min(e.t1 ?? duration, e.move.t1), points: e.move.path });
-      } else if (['card', 'pulse', 'bridge', 'smoke', 'wall'].includes(e.type)) {
-        events.push({ start: e.t0, stop: Math.min(e.t1 ?? duration, e.t0 + 0.5), points: [e.at ?? e.from] });
+      } else if (['card', 'pulse', 'bridge', 'smoke', 'wall', 'engagement'].includes(e.type)) {
+        events.push({ start: e.t0, stop: Math.min(e.t1 ?? duration, e.t0 + (e.type === 'engagement' ? 9 : 0.5)), points: [e.at ?? e.from] });
         if (e.type === 'wall' && e.stateAt !== undefined) events.push({ start: e.stateAt, stop: e.stateAt + 0.5, points: [e.at] });
       }
     }

@@ -26,7 +26,10 @@ step('环境自检', ['doctor.mjs']);
 if (args.includes('--force-geo') || !fs.existsSync(path.join(epDir, scene.geo || 'geo/geo.json'))) step('地理预处理', ['prep_geo.mjs', epDir]);
 step('场景自检', ['lint_scene.mjs', epDir]);
 const chapters = scene.presentation === 'briefing' ? scene.timestamp : [];
-const times = chapters.map((chapter) => chapter.previewAt ?? (chapter.t0 + chapter.t1) / 2);
+const times = chapters.map((chapter) => {
+  const cue = (scene.elements || []).find((e) => e.type === 'engagement' && e.t0 >= chapter.t0 && e.t1 <= chapter.t1);
+  return chapter.previewAt ?? (cue ? cue.t0 + 0.49 * (cue.t1 - cue.t0) : (chapter.t0 + chapter.t1) / 2);
+});
 if (preview) {
   const sampleTimes = times.length ? times : [0.15, 0.4, 0.65, 0.9].map((fraction) => scene.duration * fraction);
   const frames = sampleTimes.map((time) => Math.min(Math.round(scene.duration * scene.fps) - 1, Math.round(time * scene.fps)));

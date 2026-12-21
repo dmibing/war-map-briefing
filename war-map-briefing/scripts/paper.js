@@ -631,6 +631,128 @@ function drawSmoke(sm, t) {
   ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(x, y, 26 * sc, 0, 7); ctx.fill();
   ctx.restore();
 }
+// 固定交战预设。比例和时序只由播放时间与画面尺寸决定。
+function drawEngagement(e, t) {
+  if (t < e.t0 || t >= e.t1) return;
+  const u = E(t, e.t0, e.t1);
+  const opacity = easeOut(E(u, 0, 0.11)) * (1 - E(u, 0.87, 1));
+  const [x, y] = P(...e.at);
+  const convoy = e.variant === 'column';
+  const angle = e.variant === 'breach' ? -1.65 : -0.40;
+  const close = easeIO(E(u, 0.06, 0.42));
+  const gap = 146 - close * 46;
+  const scale = 1.28;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(K * scale, K * scale);
+  ctx.globalAlpha = opacity;
+
+  // 地图上的纸色接触区和边缘刻度，在烟尘散去后仍能辨认位置。
+  ctx.fillStyle = 'rgba(238,211,161,0.34)';
+  ctx.strokeStyle = 'rgba(119,83,43,0.62)';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([5, 7]);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 105, 62, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (const [sign, color] of [[-1, FAC.red.color], [1, FAC.blue.color]]) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 5; i++) {
+      const vehicle = convoy && sign === 1;
+      const wave = (1 - close) * (i % 2 ? 10 : -5);
+      const dx = sign * (gap + (vehicle ? i * 30 : Math.abs(i - 2) * 20) + wave);
+      const dy = vehicle ? i * -2 + 11 : (i - 2) * 34;
+      ctx.save();
+      ctx.translate(dx, dy);
+      ctx.scale(-sign, 1);
+      ctx.fillStyle = 'rgba(46,36,23,0.18)';
+      ctx.beginPath();
+      ctx.ellipse(2, 6, vehicle ? 15 : 13, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#FCFBF7';
+      ctx.beginPath();
+      if (vehicle) ctx.roundRect(-14, -8, 28, 16, 3);
+      else {
+        ctx.moveTo(13, 0);
+        ctx.lineTo(-9, -8);
+        ctx.lineTo(-12, 0);
+        ctx.lineTo(-9, 8);
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FCFBF7';
+      ctx.fillRect(vehicle ? 4 : -4, -3, 2, 6);
+      if (vehicle) {
+        ctx.fillStyle = '#303946';
+        for (const wheel of [-9, 7]) for (const edge of [-10, 7]) ctx.fillRect(wheel, edge, 5, 3);
+      }
+      ctx.restore();
+    }
+  }
+
+  // 固定种子与时间采样保证同一场景逐帧可复现。
+  const rnd = mulberry32(1847);
+  for (let hit = 0; hit < 4; hit++) {
+    const start = 0.36 + hit * 0.095;
+    const hx = -78 + hit * 52 + (rnd() - 0.5) * 12;
+    const hy = (hit % 2 ? -1 : 1) * 25 + (rnd() - 0.5) * 16;
+    const age = (u - start) / 0.32;
+    for (let i = 0; i < 7; i++) {
+      const side = rnd() - 0.5, width = 11 + 17 * rnd(), rise = 22 + rnd() * 53;
+      if (age <= 0 || age >= 1) continue;
+      const px = hx + (side * 62 + 39) * age;
+      const py = hy - rise * age;
+      const radius = width * (0.55 + 1.22 * age);
+      ctx.globalAlpha = opacity * 0.44 * E(age, 0, 0.2) * (1 - E(age, 0.48, 1));
+      const dust = ctx.createRadialGradient(px, py, radius * 0.05, px, py, radius);
+      dust.addColorStop(0, '#51473D');
+      dust.addColorStop(0.5, '#8A7660');
+      dust.addColorStop(1, 'rgba(138,118,96,0)');
+      ctx.fillStyle = dust;
+      ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+    }
+    if (age >= 0 && age < 0.34) {
+      const spark = age / 0.34;
+      ctx.globalAlpha = opacity * (1 - spark);
+      ctx.strokeStyle = '#AA5A26';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let ray = 0; ray < 9; ray++) {
+        const a = ray * Math.PI * 2 / 9 + hit * 0.28;
+        const distance = (10 + 28 * easeOut(spark)) * (0.7 + (ray % 3) * 0.16);
+        const dx = Math.cos(a), dy = Math.sin(a) * 0.62;
+        ctx.moveTo(hx + dx * distance, hy + dy * distance);
+        ctx.lineTo(hx + dx * (distance + 7 * (1 - spark)), hy + dy * (distance + 7 * (1 - spark)));
+      }
+      ctx.stroke();
+    }
+    if (age >= 0 && age < 0.26) {
+      const flare = age / 0.26;
+      const radius = 7 + 32 * easeOut(flare);
+      ctx.globalAlpha = opacity * (1 - flare);
+      ctx.strokeStyle = '#A76331';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(hx, hy, radius, radius * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#FFE6A6';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 7 * (1 - flare), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 function drawElements(t) {
   const el = S.elements || [];
   for (const e of el) if (e.type === 'riverGlow') drawRiverGlow(e, t);
@@ -643,6 +765,7 @@ function drawElements(t) {
   for (const e of el) if (e.type === 'artillery') drawArtillery(e, t);
   for (const e of el) if (e.type === 'squad') drawSquad(e, t);
   for (const e of el) if (e.type === 'smoke') drawSmoke(e, t);
+  for (const e of el) if (e.type === 'engagement') drawEngagement(e, t);
   for (const e of S.explosions || []) drawExplosion(e, t);
   for (const e of el) if (e.type === 'unit') drawUnit(e, t);
   for (const e of el) if (e.type === 'card') drawCard(e, t);
