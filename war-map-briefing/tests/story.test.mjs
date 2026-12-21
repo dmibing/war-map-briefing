@@ -12,6 +12,7 @@ test('sample compiles to a repeatable 120-second cinematic timeline', () => {
   const scene = buildScene(episode, story);
   assert.deepEqual(scene, buildScene(structuredClone(episode), structuredClone(story)));
   assert.equal(scene.presentation, 'cinematic');
+  assert.equal(scene.hudTopInset, 120);
   assert.equal(scene.duration, 120);
   assert.equal(scene.camera[0].t, 0);
   assert.equal(scene.camera.at(-1).t, scene.duration);

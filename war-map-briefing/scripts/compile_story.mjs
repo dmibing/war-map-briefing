@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const WIDTH = 1080;
 const HEIGHT = 1920;
 const FPS = 30;
+const HUD_TOP_INSET = 120;
 const BEAT = 4;
 const CLOSING = 4;
 const CONTACT_DURATION = 5.6;
@@ -421,7 +422,7 @@ export function buildScene(episode, story) {
   if (closingSub !== undefined) end.sub = closingSub;
   return {
     id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + CLOSING,
-    geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, watermark,
+    geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, hudTopInset: HUD_TOP_INSET, watermark,
     ...(atlas ? { atlas } : {}),
     camera, timestamp, legend: { t0: 0, t1: contentEnd, items: legendItems }, captions, elements, end,
   };

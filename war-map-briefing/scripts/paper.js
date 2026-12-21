@@ -29,6 +29,7 @@ const easeIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2
 const easeOut = (x) => 1 - Math.pow(1 - x, 3);
 const EZ = { io: easeIO, linear: (x) => x, out: easeOut, in: (x) => x * x * x };
 const cinematic = () => S.presentation === 'cinematic';
+const atlasY = (y) => y + (S.hudTopInset ?? 0);
 const factionColor = (faction) => cinematic() ? ATLAS[faction] || ATLAS.dark : (FAC[faction] || FAC.dark).color;
 const mulberry32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const esc = (s) => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
@@ -199,8 +200,9 @@ function drawAtlasControlZones(t) {
     }
     ctx.stroke();
     ctx.restore();
-    const labelX = (left + right) / 2, labelY = top + Math.min(22 * K, (bottom - top) * 0.32);
-    if (labelX > 105 * K && labelX < W - 105 * K && labelY > 247 * K && labelY < 1310 * K) {
+    const labelX = (left + right) / 2;
+    const labelY = Math.max(atlasY(257) * K, top + Math.min(22 * K, (bottom - top) * 0.32));
+    if (labelX > 105 * K && labelX < W - 105 * K && labelY < Math.min(bottom - 12 * K, 1310 * K)) {
       ctx.globalAlpha = fade;
       text(zone.name, labelX, labelY, { size: 23, color, align: 'center', halo: '#F3EAD2', haloW: 5 });
     }
@@ -290,7 +292,7 @@ function drawAtlasTerrain() {
     ctx.strokeStyle = '#615351'; ctx.lineWidth = 4.2 * K; ctx.stroke();
     ctx.strokeStyle = '#F5E7CA'; ctx.lineWidth = 2.1 * K;
     ctx.setLineDash([5 * K, 5 * K]); ctx.stroke(); ctx.setLineDash([]);
-    if (tip[0] > 60 * K && tip[0] < W - 180 * K && tip[1] > 245 * K && tip[1] < 1320 * K) {
+    if (tip[0] > 60 * K && tip[0] < W - 180 * K && tip[1] > atlasY(245) * K && tip[1] < 1320 * K) {
       text(railway.name, tip[0] + 11 * K, tip[1] - 12 * K, { size: 23, color: '#493F3B', halo: '#EFE3C8' });
     }
   }
@@ -304,7 +306,7 @@ function drawAtlasLandmarks() {
   ctx.lineCap = 'round';
   for (const range of S.atlas.ranges) {
     const { tip: at, ang } = pathAt(range.path, 0.5);
-    if (at[0] < 110 * K || at[0] > W - 110 * K || at[1] < 238 * K || at[1] > 1370 * K) continue;
+    if (at[0] < 110 * K || at[0] > W - 110 * K || at[1] < atlasY(238) * K || at[1] > 1370 * K) continue;
     const tilt = ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang;
     ctx.save();
     ctx.translate(...at); ctx.rotate(tilt);
@@ -331,7 +333,7 @@ function drawAtlasLandmarks() {
         for (let tooth = -1; tooth <= 1; tooth++) ctx.fillRect(tx + (tooth * 3 - 0.9) * size, ty - 10 * size, 1.8 * size, 2 * size);
       }
     }
-    if (x < -40 * K || x > W + 40 * K || y < 242 * K || y > 1380 * K) continue;
+    if (x < -40 * K || x > W + 40 * K || y < atlasY(242) * K || y > 1380 * K) continue;
     drawGateTower(x, y, size, gate.form);
   }
   ctx.restore();
@@ -366,7 +368,7 @@ function drawAtlasPlaces(t) {
   for (const p of PLACES) {
     if (CAM.zl < (p.minZoom || 0)) continue;
     const [x, y] = P(...p.at);
-    if (x < 56 * K || x > W - 56 * K || y < 244 * K || y > H - 500 * K) continue;
+    if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
     const prominent = ['city', 'pass', 'tactical'].includes(p.cls);
     const size = prominent ? 29 : 22;
     const width = Math.max(...[p.name, p.note].filter(Boolean).map((value) => {
@@ -620,7 +622,7 @@ function atlasCardBox(x, y, w, h, protectedBoxes) {
   let best, least = Infinity;
   for (const [left, top] of options) {
     const bx = clamp(left, 54 * K, W - w - 54 * K);
-    const by = clamp(top, 245 * K, H - h - 485 * K);
+    const by = clamp(top, atlasY(245) * K, H - h - 485 * K);
     let collision = 0;
     for (const box of protectedBoxes) {
       const width = Math.max(0, Math.min(bx + w, box.x + box.w + 12 * K) - Math.max(bx, box.x - 12 * K));
@@ -1347,34 +1349,39 @@ function atlasText(value, x, y, size, maxWidth, options = {}) {
   return text(line, x * K, y * K, { size: size * fit, color: ATLAS.light, halo: null, ...options });
 }
 function drawAtlasHeader(t, chapter) {
-  const header = ctx.createLinearGradient(0, 0, 0, 246 * K);
-  header.addColorStop(0, '#202621');
-  header.addColorStop(0.78, '#202621');
-  header.addColorStop(1, 'rgba(32,38,33,0)');
+  const bottom = atlasY(246);
+  const header = ctx.createLinearGradient(0, 0, 0, bottom * K);
+  header.addColorStop(0, '#EDE1CC');
+  header.addColorStop(atlasY(75) / bottom, '#F5ECD9');
+  header.addColorStop(atlasY(212) / bottom, 'rgba(245,236,217,0.96)');
+  header.addColorStop(1, 'rgba(245,236,217,0)');
   ctx.fillStyle = header;
-  ctx.fillRect(0, 0, W, 246 * K);
-  ctx.fillStyle = ATLAS.accent;
-  ctx.fillRect(60 * K, 45 * K, 5 * K, 108 * K);
-  atlasText(S.title, 82, 60, 29, 650, { color: ATLAS.accent });
-  atlasText(chapter?.chapter || S.title, 82, 113, 45, 640);
-  atlasText(chapter?.text, 82, 163, 25, 630, { color: ATLAS.secondary });
-  if (S.watermark) atlasText(S.watermark, 82, 203, 17, 665, { color: '#E9E1CD' });
+  ctx.fillRect(0, 0, W, bottom * K);
+  const primary = '#282B24';
+  const secondary = '#5A5145';
+  const accent = '#864431';
+  ctx.fillStyle = accent;
+  ctx.fillRect(60 * K, atlasY(45) * K, 5 * K, 108 * K);
+  atlasText(S.title, 82, atlasY(60), 29, 650, { color: accent });
+  atlasText(chapter?.chapter || S.title, 82, atlasY(113), 45, 640, { color: primary });
+  atlasText(chapter?.text, 82, atlasY(163), 25, 630, { color: secondary });
+  if (S.watermark) atlasText(S.watermark, 82, atlasY(203), 18, 665, { color: secondary });
 
   const legend = S.legend;
   if (!legend || t < legend.t0 || t >= (legend.t1 ?? Infinity)) return;
   ctx.save();
-  ctx.fillStyle = 'rgba(239,192,128,0.28)';
-  ctx.fillRect(775 * K, 54 * K, K, Math.min(130, 17 + 46 * legend.items.length) * K);
+  ctx.fillStyle = 'rgba(98,76,47,0.32)';
+  ctx.fillRect(775 * K, atlasY(54) * K, K, Math.min(130, 17 + 46 * legend.items.length) * K);
   legend.items.forEach((item, i) => {
-    const y = 76 + i * 40;
+    const y = atlasY(76 + i * 40);
     const fallback = item.color === FAC.red.color ? ATLAS.red : item.color === FAC.blue.color ? ATLAS.blue : item.color;
     ctx.fillStyle = item.faction ? factionColor(item.faction) : fallback;
-    ctx.strokeStyle = '#F6E4C2';
+    ctx.strokeStyle = 'rgba(46,39,30,0.28)';
     ctx.lineWidth = K;
     roundRect(ctx, 801 * K, (y - 6) * K, 28 * K, 12 * K, 2 * K);
     ctx.fill(); ctx.stroke();
-    atlasText(item.label, 844, y, 23, item.strength ? 101 : 172);
-    if (item.strength) atlasText(item.strength, 1018, y, 19, 60, { align: 'right', color: ATLAS.secondary });
+    atlasText(item.label, 844, y, 23, item.strength ? 101 : 172, { color: primary });
+    if (item.strength) atlasText(item.strength, 1018, y, 19, 60, { align: 'right', color: secondary });
   });
   ctx.restore();
 }

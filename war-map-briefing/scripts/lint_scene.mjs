@@ -81,7 +81,7 @@ function project(t, p) {
   return [x - c.cx + W / 2, y - c.cy + H / 2];
 }
 const textW = (s, size) => [...s].reduce((a, ch) => a + (/[\u0000-\u007f]/.test(ch) ? (ch === ' ' ? 0.3 : 0.56) : 1) * size, 0);
-const mapSafe = { x0: 52, x1: W - 52, y0: 245, y1: 1385 };
+const mapSafe = { x0: 52, x1: W - 52, y0: 245 + (cinematic ? S.hudTopInset : 0), y1: 1385 };
 const pointInMap = (xy, margin = 0) => xy && xy[0] >= mapSafe.x0 + margin &&
   xy[0] <= mapSafe.x1 - margin && xy[1] >= mapSafe.y0 + margin && xy[1] <= mapSafe.y1 - margin;
 
