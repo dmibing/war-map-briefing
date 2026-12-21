@@ -332,6 +332,11 @@ if (briefing) {
         if (!pulse || ![0.45, 0.75].every((phase) => pointInMap(project(pulse.t0 + (pulse.t1 - pulse.t0) * phase, pulse.at), 20))) {
           err(name + '的定位脉冲被边框遮挡，请调整前一章或本章的 focus / zoom');
         }
+        for (const card of motifs.filter((e) => e.operation)) {
+          if (!pointInMap(project((card.t0 + card.t1) / 2, card.at), 48)) {
+            err(name + '的「' + card.title + '」指挥或协同卡落在画面外');
+          }
+        }
         if (chapter.kind !== 'advance' && chapter.kind !== 'turning') continue;
         const visibleArrow = motifs.some((e) => {
           if (e.type !== 'arrow' || e.arrowhead === false) return false;

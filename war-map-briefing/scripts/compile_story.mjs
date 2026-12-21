@@ -210,6 +210,35 @@ function compileMotif(input, location, chapter, point) {
   }
 }
 
+function namedFormation(value, location, width) {
+  const name = displayText(value, location, width);
+  if (['我军', '守军', '敌军', '友军', '中方', '日方', '日军', '中国军队'].includes(name)) {
+    throw new Error(location + ' 需要正式番号或可核实的部队专名');
+  }
+  return name;
+}
+
+function operationalCue(input, location, chapter, point, role) {
+  const card = { type: 'card', beat: input?.beat, faction: input?.faction, at: input?.at };
+  choices(card.faction, location + '.faction', ['red', 'blue']);
+  if (role === 'command') {
+    fields(input, location, ['beat', 'faction', 'at', 'leader', 'formation', 'role']);
+    card.title = displayText(input.leader, location + '.leader', 13);
+    card.lines = [namedFormation(input.formation, location + '.formation', 14), displayText(input.role, location + '.role', 14)];
+  } else {
+    fields(input, location, ['beat', 'faction', 'at', 'units']);
+    if (!Array.isArray(input.units) || input.units.length !== 2) throw new Error(location + ' 需要两支协同部队');
+    card.title = '作战协同';
+    card.lines = input.units.map((unit, i) => {
+      const where = location + '.units[' + i + ']';
+      fields(unit, where, ['formation', 'role']);
+      return namedFormation(unit.formation, where + '.formation', 9) + ' · ' + displayText(unit.role, where + '.role', 8);
+    });
+    if (input.units[0].formation.trim() === input.units[1].formation.trim()) throw new Error(location + ' 两支协同部队应为不同番号');
+  }
+  return { ...compileMotif(card, location, chapter, point), operation: role };
+}
+
 function contactCue(input, location, chapter, point, atlas) {
   fields(input, location, ['variant', 'at', 'beat', 'faction', ...(atlas ? ['fire'] : [])]);
   const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery']) : undefined;
@@ -241,9 +270,14 @@ function contactPreview(contact, chapterStart) {
 
 export function buildScene(episode, story) {
   const { point, placeNames } = mapInput(episode);
-  fields(story, 'story', ['version', 'title', 'watermark', 'detailZoom', 'legend', 'closing', 'chapters']);
+  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'closing', 'chapters']);
   const version = choices(story.version ?? 1, 'story.version', [1, 2]);
   const atlas = version === 2 ? compileAtlas(episode.atlas, point) : null;
+  const scope = choices(version === 2 ? story.scope : (story.scope ?? 'action'), 'story.scope', ['action', 'campaign']);
+  if (scope === 'campaign' && !atlas) throw new Error('完整战役使用 story.version: 2');
+  const commandSides = new Set();
+  let cooperationChapters = 0;
+  const cooperationSides = new Set();
   const title = displayText(story.title, 'story.title', 15);
   const watermark = displayText(story.watermark ?? '历史地图示意 · 番号与路线为示意', 'story.watermark', 28);
   if (!watermark.includes('示意')) throw new Error('story.watermark 需要带「示意」二字');
@@ -268,7 +302,7 @@ export function buildScene(episode, story) {
   let contentEnd = 0;
   for (const [i, input] of story.chapters.entries()) {
     const location = '第 ' + (i + 1) + ' 章';
-    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement']);
+    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', ...(atlas ? ['command', 'cooperation'] : [])]);
     const kind = choices(input.kind, location + '.kind', KINDS);
     const last = i === story.chapters.length - 1;
     if (i === 0 && kind !== 'overview') throw new Error('首章 kind 必须为 overview');
@@ -289,6 +323,16 @@ export function buildScene(episode, story) {
     const rawMotifs = input.motifs ?? [];
     if (!Array.isArray(rawMotifs)) throw new Error(location + '.motifs 需要数组');
     const motifs = rawMotifs.map((entry, j) => compileMotif(entry, location + '.motifs[' + j + ']', chapter, point));
+    for (const role of ['command', 'cooperation']) {
+      const entries = input[role] ?? [];
+      if (!Array.isArray(entries) || entries.length > 4) throw new Error(location + '.' + role + ' 需要至多四项的数组');
+      entries.forEach((entry, j) => {
+        motifs.push(operationalCue(entry, location + '.' + role + '[' + j + ']', chapter, point, role));
+        if (role === 'command') commandSides.add(entry.faction);
+        else cooperationSides.add(entry.faction);
+      });
+      if (role === 'cooperation' && entries.length) cooperationChapters++;
+    }
     const hasDirection = motifs.some((m) => m.type === 'arrow' && m.arrowhead);
     if (kind === 'advance' && !hasDirection) throw new Error(location + ' 的 advance 需要带方向的阵营路线');
     if (kind === 'turning' && !hasDirection && !motifs.some((m) => m.type === 'card')) {
@@ -311,6 +355,11 @@ export function buildScene(episode, story) {
     if (contact) elements.push(contact);
   }
 
+  if (scope === 'campaign' && !['advance', 'battle', 'turning'].every((kind) => timestamp.some((chapter) => chapter.kind === kind))) {
+    throw new Error('完整战役必须包含推进、交战和转折章节');
+  }
+  if (scope === 'campaign' && commandSides.size !== 2) throw new Error('完整战役需要双方均有指挥关系卡');
+  if (scope === 'campaign' && (cooperationChapters < 2 || cooperationSides.size !== 2)) throw new Error('完整战役需要至少两个章节展示部队协同卡，并覆盖双方');
   const end = { t0: contentEnd, dim: 0.68, y: 760, line: closingLine, lineSize: 84 };
   if (closingSub !== undefined) end.sub = closingSub;
   return {

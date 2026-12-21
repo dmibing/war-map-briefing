@@ -46,7 +46,10 @@ test('a battle without a preset is rejected before rendering', () => {
 test('an advance without a route and a turning point without map evidence are rejected', () => {
   for (const kind of ['advance', 'turning']) {
     const input = structuredClone(story);
-    input.chapters.find((chapter) => chapter.kind === kind).motifs = [];
+    const chapter = input.chapters.find((entry) => entry.kind === kind);
+    chapter.motifs = [];
+    delete chapter.command;
+    delete chapter.cooperation;
     assert.throws(() => buildScene(episode, input));
   }
 });
@@ -67,8 +70,34 @@ test('v2 requires map-layer decisions, joined walls and explicit fire presets', 
 test('v1 remains compatible without the new map layers or fire fields', () => {
   const old = structuredClone(story);
   old.version = 1;
-  for (const chapter of old.chapters) if (chapter.engagement) delete chapter.engagement.fire;
+  delete old.scope;
+  for (const chapter of old.chapters) {
+    if (chapter.engagement) delete chapter.engagement.fire;
+    for (const command of chapter.command ?? []) {
+      chapter.motifs.push({ type: 'card', title: command.leader, lines: [command.formation], at: command.at, faction: command.faction });
+    }
+    delete chapter.command;
+    delete chapter.cooperation;
+  }
   const scene = buildScene({ ...episode, atlas: undefined }, old);
   assert.equal(scene.atlas, undefined);
   assert.equal(scene.duration, 120);
+});
+
+test('complete campaigns require both sides in command and cooperation', () => {
+  const noCommand = structuredClone(story);
+  for (const chapter of noCommand.chapters) chapter.command = (chapter.command ?? []).filter((entry) => entry.faction !== 'blue');
+  assert.throws(() => buildScene(episode, noCommand), /双方均有指挥关系卡/);
+  const noCooperation = structuredClone(story);
+  for (const chapter of noCooperation.chapters) chapter.cooperation = (chapter.cooperation ?? []).filter((entry) => entry.faction !== 'blue');
+  assert.throws(() => buildScene(episode, noCooperation), /覆盖双方/);
+});
+
+test('campaigns require an actual battle and reject unnamed formations', () => {
+  const noBattle = structuredClone(story);
+  noBattle.chapters = noBattle.chapters.filter((c) => c.kind !== 'battle');
+  assert.throws(() => buildScene(episode, noBattle), /推进、交战和转折/);
+  const generic = structuredClone(story);
+  generic.chapters.find((c) => c.cooperation).cooperation[0].units[0].formation = '友军';
+  assert.throws(() => buildScene(episode, generic), /正式番号/);
 });
