@@ -116,7 +116,7 @@ for (const [i, e] of els.entries()) {
     if (e.target !== undefined && !(pt(e.target) && inBox(e.target))) err('elements[' + i + ']（' + e.type + '）的 target ' + JSON.stringify(e.target) + ' 在底图范围外');
     if (e.count !== undefined && !(Number.isInteger(e.count) && e.count >= 1 && e.count <= 24)) warn('elements[' + i + ']（squad）的 count 建议写 1–24 的整数');
     if (e.formation !== undefined && !['line', 'wedge', 'column'].includes(e.formation)) warn('elements[' + i + ']（squad）的 formation=' + e.formation + ' 不认识，会按 line 画');
-    if (e.style !== undefined && !['dot', 'figure'].includes(e.style)) warn('elements[' + i + ']（squad）的 style=' + e.style + ' 不认识，会按 dot 画');
+    if (e.style !== undefined && !['flag', 'dot', 'figure'].includes(e.style)) warn('elements[' + i + ']（squad）的 style=' + e.style + ' 不认识，会按 flag 画');
   }
   if (e.type === 'bridge') {
     if (e.build !== undefined && !(num(e.build) && e.build > 0)) err('elements[' + i + ']（bridge）的 build 必须是正数秒');

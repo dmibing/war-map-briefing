@@ -408,6 +408,18 @@ function dotUnit(x, y, s, col) {
   ctx.beginPath(); ctx.arc(0, 0, s * 0.28, 0, 7); ctx.stroke(); ctx.fill();
   ctx.restore();
 }
+// 小旗（默认）：一根旗杆加一面阵营旗，红方三角、蓝方方旗
+function flagUnit(x, y, s, col, shape) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.beginPath(); ctx.ellipse(0, s * 0.16, s * 0.26, s * 0.1, 0, 0, 7); ctx.fill();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.16; ctx.beginPath(); ctx.moveTo(0, s * 0.14); ctx.lineTo(0, -s * 0.78); ctx.stroke();
+  ctx.strokeStyle = STYLE.ink; ctx.lineWidth = s * 0.07; ctx.beginPath(); ctx.moveTo(0, s * 0.14); ctx.lineTo(0, -s * 0.78); ctx.stroke();
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.08; ctx.lineJoin = 'round';
+  if (shape === 'square') { ctx.beginPath(); ctx.rect(0, -s * 0.78, s * 0.56, s * 0.4); ctx.stroke(); ctx.fill(); }
+  else { ctx.beginPath(); ctx.moveTo(0, -s * 0.78); ctx.lineTo(s * 0.62, -s * 0.58); ctx.lineTo(0, -s * 0.38); ctx.closePath(); ctx.stroke(); ctx.fill(); }
+  ctx.restore();
+}
 function drawSquad(q, t) {
   if (t < q.t0 || t > (q.t1 ?? Infinity)) return;
   const a = easeOut(E(t, q.t0, q.t0 + 0.4)) * (q.t1 ? 1 - E(t, q.t1 - 0.3, q.t1) : 1);
@@ -417,7 +429,8 @@ function drawSquad(q, t) {
   let ang, dist = 0, tx = 0, ty = 0;
   if (q.target) { [tx, ty] = P(q.target[0], q.target[1]); ang = Math.atan2(ty - y, tx - x); dist = Math.hypot(tx - x, ty - y); }
   else ang = ((q.facing ?? 90) - 90) * Math.PI / 180;
-  const n = Math.max(1, q.count || 6), form = q.formation || 'line', gap = s * (q.spacing || 1.15);
+  const style = q.style || 'flag';
+  const n = Math.max(1, q.count || (style === 'flag' ? 3 : 6)), form = q.formation || 'line', gap = s * (q.spacing || (style === 'flag' ? 1.6 : 1.15));
   const px = -Math.sin(ang), py = Math.cos(ang), fx = Math.cos(ang), fy = Math.sin(ang);
   const pts = [];
   for (let i = 0; i < n; i++) {
@@ -429,15 +442,15 @@ function drawSquad(q, t) {
   }
   ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
   const helmet = q.faction === 'blue' ? 'flat' : 'round';
-  const style = q.style || 'dot';
-  for (const [sx, sy] of pts) { if (style === 'figure') soldier(sx, sy, s, ang, col, helmet); else dotUnit(sx, sy, s, col); }
+  for (const [sx, sy] of pts) { if (style === 'figure') soldier(sx, sy, s, ang, col, helmet); else if (style === 'dot') dotUnit(sx, sy, s, col); else flagUnit(sx, sy, s, col, q.faction === 'blue' ? 'square' : 'tri'); }
   if (q.fire) {
     const period = q.interval || 0.5;
     ctx.lineCap = 'round';
     for (let i = 0; i < pts.length; i++) {
       const ph = ((t - q.t0) / period + i * 0.37) % 1;
       const [sx, sy] = pts[i];
-      const mx = sx + fx * s * 0.62, my = sy - s * 0.02 + fy * s * 0.62;
+      const r0 = style === 'flag' ? 0.3 : 0.62;
+      const mx = sx + fx * s * r0, my = sy - (style === 'flag' ? s * 0.1 : s * 0.02) + fy * s * r0;
       if (ph < 0.18) {
         const k = 1 - ph / 0.18;
         ctx.fillStyle = 'rgba(255,220,120,' + 0.95 * k + ')'; ctx.beginPath(); ctx.arc(mx, my, s * 0.24 * (0.6 + k * 0.6), 0, 7); ctx.fill();
@@ -453,13 +466,15 @@ function drawSquad(q, t) {
       }
     }
   }
-  // 队旗：形状也区分阵营，色觉差异的观众也能分清
+  // 队旗：形状也区分阵营，色觉差异的观众也能分清（小旗样式自带旗，不再重复画）
+  if (style !== 'flag') {
   const fy0 = y - s * 1.25;
   ctx.strokeStyle = STYLE.ink; ctx.lineWidth = 3 * K; ctx.beginPath(); ctx.moveTo(x, fy0 + s * 0.3); ctx.lineTo(x, fy0 - s * 0.7); ctx.stroke();
   ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * K;
   if (q.faction === 'blue') { ctx.beginPath(); ctx.rect(x, fy0 - s * 0.7, s * 0.62, s * 0.42); ctx.stroke(); ctx.fill(); }
   else { ctx.beginPath(); ctx.moveTo(x, fy0 - s * 0.7); ctx.lineTo(x + s * 0.68, fy0 - s * 0.48); ctx.lineTo(x, fy0 - s * 0.26); ctx.closePath(); ctx.stroke(); ctx.fill(); }
   if (q.label) text(q.label, x, fy0 - s * 0.95, { size: 22, weight: 700, align: 'center', haloW: 5 });
+  } else if (q.label) text(q.label, x, y - s * 1.1, { size: 22, weight: 700, align: 'center', haloW: 5 });
   ctx.restore();
 }
 // ---- 浮桥 / 栈桥：从 from 向 to 逐段铺开 ----
