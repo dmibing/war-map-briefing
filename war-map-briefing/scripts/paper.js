@@ -400,6 +400,14 @@ function soldier(x, y, s, ang, col, helmet) {
   ctx.beginPath(); ctx.moveTo(-dx * s * 0.1, -s * 0.02 - dy * s * 0.1); ctx.lineTo(dx * s * 0.62, -s * 0.02 + dy * s * 0.62); ctx.stroke();
   ctx.restore();
 }
+// 点状小兵（默认）：只留阵营色，方向交给曳光弹和枪口火光
+function dotUnit(x, y, s, col) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.beginPath(); ctx.ellipse(0, s * 0.14, s * 0.3, s * 0.14, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = s * 0.1;
+  ctx.beginPath(); ctx.arc(0, 0, s * 0.28, 0, 7); ctx.stroke(); ctx.fill();
+  ctx.restore();
+}
 function drawSquad(q, t) {
   if (t < q.t0 || t > (q.t1 ?? Infinity)) return;
   const a = easeOut(E(t, q.t0, q.t0 + 0.4)) * (q.t1 ? 1 - E(t, q.t1 - 0.3, q.t1) : 1);
@@ -421,7 +429,8 @@ function drawSquad(q, t) {
   }
   ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
   const helmet = q.faction === 'blue' ? 'flat' : 'round';
-  for (const [sx, sy] of pts) soldier(sx, sy, s, ang, col, helmet);
+  const style = q.style || 'dot';
+  for (const [sx, sy] of pts) { if (style === 'figure') soldier(sx, sy, s, ang, col, helmet); else dotUnit(sx, sy, s, col); }
   if (q.fire) {
     const period = q.interval || 0.5;
     ctx.lineCap = 'round';

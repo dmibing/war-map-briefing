@@ -104,7 +104,7 @@
 | pulse | `at`, `t0`, `t1?`, `color?` | 原地扩散的圆环，用来提示位置 |
 | riverGlow | `name`, `t0`, `t1?`, `width?`, `color?` | 高亮 geo.json 里的某条河流 |
 | mark | `at`, `text`, `t0`, `t1?`, `dx?`, `dy?`, `size?` | 地图上的小字标注 |
-| squad | `faction`, `at`, `t0`, `t1?`, `count?`, `formation?`, `target?`, `facing?`, `fire?`, `interval?`, `move?`, `scale?`, `label?` | 一队步兵小人。`formation` 取 `line` / `wedge` / `column`；`target` 决定朝向并让曳光弹打向那里，`fire` 开火；`move` 与 unit 相同 |
+| squad | `faction`, `at`, `t0`, `t1?`, `count?`, `style?`, `formation?`, `target?`, `facing?`, `fire?`, `interval?`, `move?`, `scale?`, `label?` | 一队小兵。`style` 默认 `dot`（纯圆点，密集底图上最干净），`figure` 是带钢盔和枪的人形，适合特写；`formation` 取 `line` / `wedge` / `column`；`target` 决定朝向并让曳光弹打向那里，`fire` 开火；`move` 与 unit 相同 |
 | trench | `faction`, `path`, `t0`, `t1?`, `fire?`, `interval?`, `label?` | 战壕 / 阵地线：沿 path 的锯齿线，`fire` 加火力点 |
 | artillery | `faction`, `at`, `t0`, `t1?`, `target?`, `facing?`, `fire?`, `interval?`, `scale?` | 炮位：炮口火光、后坐、抛物线弹道和落点尘柱 |
 | bridge | `from`, `to`, `t0`, `t1?`, `build?`, `style?`, `width?`, `label?` | 浮桥 / 栈桥：从 `from` 向 `to` 逐段铺开，`build` 是搭建秒数（默认 3）；`style: "timber"` 不画浮桥船 |
@@ -116,7 +116,7 @@
 ## 阵营确认
 
 - `squad`、`trench`、`artillery` 必须显式写 `faction`，不写就是错：阵营不能靠默认色，标错阵营比不画更糟。
-- 小人除了颜色还有形状区分：红方圆顶钢盔加三角旗，蓝方平顶钢盔加方旗。
+- 队旗形状区分阵营：红方三角旗，蓝方方旗；`style: "figure"` 时红方圆顶钢盔、蓝方平顶钢盔。
 - `wall` 用 `owner` 写守方，`fallenTo` 写攻方；只写 `fallenTo` 不写 `stateAt` 会被 lint 拦下。
 - lint 会拿同一时段最近的番号牌比对：阵营不一致就报警告，先确认是标反了还是两支不同的部队。
 
