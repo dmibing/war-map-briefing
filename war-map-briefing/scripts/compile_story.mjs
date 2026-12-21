@@ -106,7 +106,7 @@ function mapPath(value, location, point) {
 const LAYERS = {
   ranges: ['name', 'path'],
   railways: ['name', 'path'],
-  gates: ['name', 'at', 'wall'],
+  gates: ['name', 'at', 'wall', 'form'],
   woods: ['at', 'radiusKm'],
 };
 
@@ -139,7 +139,7 @@ function compileAtlas(input, point) {
         if (!wall.some(([x, y]) => Math.hypot(x - anchor[0], y - anchor[1]) <= 0.004)) {
           throw new Error(at + ' 的城墙折线须经过关楼点位');
         }
-        return { name, at: anchor, wall };
+        return { name, at: anchor, wall, form: choices(feature.form ?? 'tower', at + '.form', ['tower', 'fortress']) };
       }
       return { name, path: mapPath(feature.path, at + '.path', point) };
     })];
@@ -239,6 +239,42 @@ function operationalCue(input, location, chapter, point, role) {
   return { ...compileMotif(card, location, chapter, point), operation: role };
 }
 
+function compileControlZone(input, location, chapter, point) {
+  fields(input, location, ['name', 'faction', 'path', 'beat']);
+  const beat = chapterBeat(input.beat ?? 1, location + '.beat', chapter.count);
+  const points = mapPath(input.path, location + '.path', point);
+  if (points.length > 24 || new Set(points.map((p) => p.join(','))).size < 3) {
+    throw new Error(location + ' 的控制区轮廓需要 3–24 个点且至少三个不同的点');
+  }
+  const [ox, oy] = points[0];
+  const area = points.reduce((sum, [x, y], index) => {
+    const [px, py] = points[(index + 1) % points.length];
+    return sum + (x - ox) * (py - oy) - (px - ox) * (y - oy);
+  }, 0);
+  if (Math.abs(area) < 1e-7) throw new Error(location + ' 的控制区轮廓面积太小或顶点顺序不正确');
+  return {
+    type: 'controlZone',
+    name: displayText(input.name, location + '.name', 14),
+    faction: choices(input.faction, location + '.faction', ['red', 'blue']),
+    path: points,
+    t0: round(chapter.t0 + (beat - 1) * BEAT + (beat === 1 ? 1.1 : 0.2)),
+    t1: chapter.contentEnd,
+  };
+}
+
+function compileAirSupport(input, location, chapter, point) {
+  fields(input, location, ['variant', 'at', 'beat', 'faction']);
+  const beat = chapterBeat(input.beat ?? 1, location + '.beat', chapter.count);
+  const t0 = round(chapter.t0 + (beat - 1) * BEAT + (beat === 1 ? 1.25 : 0.26));
+  return {
+    type: 'airSupport',
+    variant: choices(input.variant, location + '.variant', ['flyover', 'support']),
+    faction: choices(input.faction, location + '.faction', ['red', 'blue']),
+    at: point(input.at ?? chapter.focus, location + '.at'),
+    t0, t1: round(Math.min(chapter.contentEnd - 0.1, t0 + 3.7)),
+  };
+}
+
 function contactCue(input, location, chapter, point, atlas) {
   fields(input, location, ['variant', 'at', 'beat', 'faction', ...(atlas ? ['fire'] : [])]);
   const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery']) : undefined;
@@ -278,6 +314,7 @@ export function buildScene(episode, story) {
   const commandSides = new Set();
   let cooperationChapters = 0;
   const cooperationSides = new Set();
+  const controlSides = new Set();
   const title = displayText(story.title, 'story.title', 15);
   const watermark = displayText(story.watermark ?? '历史地图示意 · 番号与路线为示意', 'story.watermark', 28);
   if (!watermark.includes('示意')) throw new Error('story.watermark 需要带「示意」二字');
@@ -302,7 +339,7 @@ export function buildScene(episode, story) {
   let contentEnd = 0;
   for (const [i, input] of story.chapters.entries()) {
     const location = '第 ' + (i + 1) + ' 章';
-    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', ...(atlas ? ['command', 'cooperation'] : [])]);
+    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', ...(atlas ? ['command', 'cooperation', 'airSupport', 'control'] : [])]);
     const kind = choices(input.kind, location + '.kind', KINDS);
     const last = i === story.chapters.length - 1;
     if (i === 0 && kind !== 'overview') throw new Error('首章 kind 必须为 overview');
@@ -341,6 +378,24 @@ export function buildScene(episode, story) {
     if (kind !== 'battle' && input.engagement !== undefined) throw new Error(location + ' 仅 battle 章节可配 engagement');
     const contact = kind === 'battle' ? contactCue(input.engagement, location + '.engagement', chapter, point, atlas) : null;
 
+    const declaredZones = input.control ?? [];
+    if (!Array.isArray(declaredZones) || declaredZones.length > 8) throw new Error(location + '.control 每章至多八个控制区');
+    for (const [j, entry] of declaredZones.entries()) {
+      const zone = compileControlZone(entry, location + '.control[' + j + ']', chapter, point);
+      elements.push(zone);
+      controlSides.add(zone.faction);
+    }
+    const airSupport = input.airSupport === undefined ? null : compileAirSupport(input.airSupport, location + '.airSupport', chapter, point);
+    if (atlas) {
+      const text = input.captions.flat().filter((line) => typeof line === 'string' && !/没有|未能|未见|取消|缺乏/.test(line)).join(' ');
+      if (/飞机支援|飞机掩护|航空兵支援|获得空援|发动空袭/.test(text) && airSupport?.variant !== 'support') {
+        throw new Error(location + ' 已提及空中支援，须配 airSupport: support 预设');
+      }
+      if (/炮火|炮击|炮兵支援/.test(text) && contact?.fire !== 'artillery') {
+        throw new Error(location + ' 已提及炮火，须配 engagement.fire: artillery');
+      }
+    }
+
     if (i === 0) camera.push({ t: 0, center: [...focus], zoom: round(zoom - 0.12) });
     camera.push({ t: round(t0 + CAMERA_SETTLE), center: [...focus], zoom, ease: 'io' });
     camera.push({ t: t1, center: [...focus], zoom: round(zoom + ZOOM_DRIFT[kind]), ease: 'linear' });
@@ -353,6 +408,7 @@ export function buildScene(episode, story) {
     });
     elements.push(focusPulse, ...motifs);
     if (contact) elements.push(contact);
+    if (airSupport) elements.push(airSupport);
   }
 
   if (scope === 'campaign' && !['advance', 'battle', 'turning'].every((kind) => timestamp.some((chapter) => chapter.kind === kind))) {
@@ -360,6 +416,7 @@ export function buildScene(episode, story) {
   }
   if (scope === 'campaign' && commandSides.size !== 2) throw new Error('完整战役需要双方均有指挥关系卡');
   if (scope === 'campaign' && (cooperationChapters < 2 || cooperationSides.size !== 2)) throw new Error('完整战役需要至少两个章节展示部队协同卡，并覆盖双方');
+  if (scope === 'campaign' && controlSides.size !== 2) throw new Error('完整战役须展示双方据史料标示的控制区');
   const end = { t0: contentEnd, dim: 0.68, y: 760, line: closingLine, lineSize: 84 };
   if (closingSub !== undefined) end.sub = closingSub;
   return {

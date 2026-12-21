@@ -50,6 +50,7 @@ test('an advance without a route and a turning point without map evidence are re
     chapter.motifs = [];
     delete chapter.command;
     delete chapter.cooperation;
+    delete chapter.airSupport;
     assert.throws(() => buildScene(episode, input));
   }
 });
@@ -73,6 +74,8 @@ test('v1 remains compatible without the new map layers or fire fields', () => {
   delete old.scope;
   for (const chapter of old.chapters) {
     if (chapter.engagement) delete chapter.engagement.fire;
+    delete chapter.airSupport;
+    delete chapter.control;
     for (const command of chapter.command ?? []) {
       chapter.motifs.push({ type: 'card', title: command.leader, lines: [command.formation], at: command.at, faction: command.faction });
     }
@@ -100,4 +103,35 @@ test('campaigns require an actual battle and reject unnamed formations', () => {
   const generic = structuredClone(story);
   generic.chapters.find((c) => c.cooperation).cooperation[0].units[0].formation = '友军';
   assert.throws(() => buildScene(episode, generic), /正式番号/);
+});
+
+test('v2 compiles air support and requires a matching preset for explicit narration', () => {
+  const scene = buildScene(episode, story);
+  assert.deepEqual(scene.elements.filter((e) => e.type === 'airSupport').map((e) => [e.variant, e.faction]), [['support', 'blue']]);
+  const missingAir = structuredClone(story);
+  delete missingAir.chapters.find((c) => c.airSupport).airSupport;
+  assert.throws(() => buildScene(episode, missingAir), /airSupport: support/);
+  const missingArtillery = structuredClone(story);
+  missingArtillery.chapters.find((c) => c.title === '团城口正面争夺').engagement.fire = 'impact';
+  assert.throws(() => buildScene(episode, missingArtillery), /engagement.fire: artillery/);
+});
+
+test('gate profiles are reusable independently of the gate name', () => {
+  // Only a synthetic compiler fixture. It does not claim these coordinates belong to Shanhaiguan.
+  const fixture = structuredClone(episode);
+  fixture.atlas.gates[0] = { ...fixture.atlas.gates[0], name: '山海关', form: 'fortress' };
+  const scene = buildScene(fixture, story);
+  assert.equal(scene.atlas.gates[0].name, '山海关');
+  assert.equal(scene.atlas.gates[0].form, 'fortress');
+});
+
+test('campaign control areas are required for both factions and must be polygons', () => {
+  const scene = buildScene(episode, story);
+  assert.deepEqual([...new Set(scene.elements.filter((e) => e.type === 'controlZone').map((e) => e.faction))].sort(), ['blue', 'red']);
+  const single = structuredClone(story);
+  for (const chapter of single.chapters) chapter.control = (chapter.control ?? []).filter((zone) => zone.faction === 'red');
+  assert.throws(() => buildScene(episode, single), /双方据史料标示的控制区/);
+  const line = structuredClone(story);
+  line.chapters[0].control[0].path = [[113.1, 39.8], [113.2, 39.8], [113.3, 39.8]];
+  assert.throws(() => buildScene(episode, line), /轮廓面积/);
 });

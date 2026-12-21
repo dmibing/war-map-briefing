@@ -129,6 +129,8 @@ if (S.legend && !(Array.isArray(S.legend.items) && S.legend.items.length)) err('
 // 元素
 const TYPES = {
   engagement: ['at', 't0', 't1'],
+  airSupport: ['at', 't0', 't1', 'faction', 'variant'],
+  controlZone: ['path', 't0', 't1', 'faction', 'name'],
   arrow: ['path', 't0'], unit: ['label', 't0'], card: ['at', 'title', 'lines', 't0'], pulse: ['at', 't0'], riverGlow: ['name', 't0'], mark: ['at', 'text', 't0'],
   squad: ['faction', 'at', 't0'], trench: ['faction', 'path', 't0'], artillery: ['faction', 'at', 't0'], bridge: ['from', 'to', 't0'], wall: ['owner', 'at', 't0'], smoke: ['at', 't0'],
 };
@@ -354,6 +356,18 @@ if (briefing) {
       }
     }
     if (cinematic && S.atlas) {
+      for (const zone of els.filter((element) => element.type === 'controlZone')) {
+        const t = zone.t0 + Math.min(1.3, (zone.t1 - zone.t0) / 2);
+        const points = zone.path.map((p) => project(t, p));
+        const span = points.reduce((sum, p, i) => sum + visibleSegment(p, points[(i + 1) % points.length]), 0);
+        if (span < 140 || !points.some((p) => pointInMap(p, 20))) err('控制区「' + zone.name + '」在对应章节内不够清晰');
+      }
+      for (const e of els.filter((element) => element.type === 'airSupport')) {
+        const times = [0.25, 0.5, 0.75].map((fraction) => e.t0 + fraction * (e.t1 - e.t0));
+        if (!times.every((t) => pointInMap(project(t, e.at), 200))) {
+          err('空中支援在 ' + e.t0 + ' 秒附近没有给机群和烟迹留足画面空间');
+        }
+      }
       const sampleTimes = ts.flatMap((chapter) => [chapter.previewAt, (chapter.t0 + chapter.t1) / 2])
         .filter((t) => !S.end || t < S.end.t0);
       const pathLength = (t, path) => {
@@ -383,7 +397,7 @@ if (briefing) {
         events.push({ start: e.t0, stop: e.t1 ?? e.t0 + 2, points: e.path });
       } else if (e.move) {
         events.push({ start: Math.max(e.t0, e.move.t0), stop: Math.min(e.t1 ?? duration, e.move.t1), points: e.move.path });
-      } else if (['card', 'pulse', 'bridge', 'smoke', 'wall', 'engagement'].includes(e.type)) {
+      } else if (['card', 'pulse', 'bridge', 'smoke', 'wall', 'engagement', 'airSupport'].includes(e.type)) {
         events.push({ start: e.t0, stop: Math.min(e.t1 ?? duration, e.t0 + (e.type === 'engagement' ? 9 : 0.5)), points: [e.at ?? e.from] });
         if (e.type === 'wall' && e.stateAt !== undefined) events.push({ start: e.stateAt, stop: e.stateAt + 0.5, points: [e.at] });
       }

@@ -170,10 +170,59 @@ function atlasPath(points) {
   points.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
 }
 
-function drawGateTower(x, y, scale) {
+function drawAtlasControlZones(t) {
+  for (const zone of S.elements || []) {
+    if (zone.type !== 'controlZone' || t < zone.t0 || t >= zone.t1) continue;
+    const points = zone.path.map((p) => P(...p));
+    const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+    const left = Math.max(0, Math.min(...xs)), right = Math.min(W, Math.max(...xs));
+    const top = Math.max(0, Math.min(...ys)), bottom = Math.min(H, Math.max(...ys));
+    if (right <= left || bottom <= top) continue;
+    const color = factionColor(zone.faction);
+    const fade = easeOut(E(t, zone.t0, zone.t0 + 0.67)) * (1 - E(t, zone.t1 - 0.25, zone.t1));
+    ctx.save();
+    atlasPath(points); ctx.closePath();
+    ctx.globalAlpha = fade * 0.205;
+    ctx.fillStyle = color; ctx.fill();
+    ctx.globalAlpha = fade * 0.57;
+    ctx.strokeStyle = color; ctx.lineWidth = 2.4 * K;
+    ctx.setLineDash([8 * K, 5 * K]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.1 * K;
+    ctx.globalAlpha = fade * 0.12;
+    ctx.beginPath();
+    const spacing = 15 * K;
+    const height = bottom - top;
+    for (let x = Math.floor((left - height) / spacing) * spacing; x <= right + height; x += spacing) {
+      ctx.moveTo(x, bottom); ctx.lineTo(x + height, top);
+    }
+    ctx.stroke();
+    ctx.restore();
+    const labelX = (left + right) / 2, labelY = top + Math.min(22 * K, (bottom - top) * 0.32);
+    if (labelX > 105 * K && labelX < W - 105 * K && labelY > 247 * K && labelY < 1310 * K) {
+      ctx.globalAlpha = fade;
+      text(zone.name, labelX, labelY, { size: 23, color, align: 'center', halo: '#F3EAD2', haloW: 5 });
+    }
+    ctx.restore();
+  }
+}
+
+function drawGateTower(x, y, scale, form) {
   ctx.save();
   ctx.translate(x, y - 5 * scale);
   ctx.scale(scale, scale);
+  if (form === 'fortress') {
+    ctx.fillStyle = '#A99074';
+    ctx.strokeStyle = '#59483B';
+    ctx.lineWidth = 1.5;
+    for (const side of [-1, 1]) {
+      ctx.fillRect(side * 29 - 11, -12, 22, 13);
+      ctx.strokeRect(side * 29 - 11, -12, 22, 13);
+      for (const tooth of [-8, 0, 8]) ctx.fillRect(side * 29 + tooth - 2, -15, 4, 3);
+    }
+    ctx.scale(1.13, 1.07);
+  }
   ctx.lineJoin = 'round';
   ctx.strokeStyle = '#4D4236';
   ctx.lineWidth = 1.6;
@@ -283,7 +332,7 @@ function drawAtlasLandmarks() {
       }
     }
     if (x < -40 * K || x > W + 40 * K || y < 242 * K || y > 1380 * K) continue;
-    drawGateTower(x, y, size);
+    drawGateTower(x, y, size, gate.form);
   }
   ctx.restore();
 }
@@ -1188,6 +1237,64 @@ function drawEngagement(e, t) {
   ctx.restore();
 }
 
+function drawAircraftSilhouette(color, shade) {
+  ctx.fillStyle = shade;
+  ctx.strokeStyle = '#F7EED5';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(32, 0); ctx.quadraticCurveTo(32, -4, 18, -5);
+  ctx.lineTo(8, -8); ctx.lineTo(-4, -25); ctx.lineTo(-13, -25); ctx.lineTo(-7, -5);
+  ctx.lineTo(-19, -4); ctx.lineTo(-25, -10); ctx.lineTo(-32, -10); ctx.lineTo(-29, 0);
+  ctx.lineTo(-32, 10); ctx.lineTo(-25, 10); ctx.lineTo(-19, 4); ctx.lineTo(-7, 5);
+  ctx.lineTo(-13, 25); ctx.lineTo(-4, 25); ctx.lineTo(8, 8); ctx.lineTo(18, 5);
+  ctx.quadraticCurveTo(32, 4, 32, 0);
+  ctx.closePath(); ctx.stroke(); ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.ellipse(8, 0, 7, 2.6, 0, 0, 2 * Math.PI); ctx.fill();
+  ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(34, -8); ctx.lineTo(34, 8); ctx.stroke();
+}
+
+function drawAtlasAirSupport(e, t) {
+  if (t < e.t0 || t >= e.t1) return;
+  const u = E(t, e.t0, e.t1);
+  const opacity = E(u, 0, 0.15) * (1 - E(u, 0.8, 1));
+  const [x, y] = P(...e.at);
+  const color = factionColor(e.faction);
+  if (e.variant === 'support') {
+    for (const [i, offset] of [-34, 31].entries()) {
+      drawAtlasImpactBurst(x + offset * K, y + i * 21 * K, t - e.t0 - 1.68 - i * 0.22, 0.52, 4310 + i);
+    }
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.49);
+  ctx.scale(K, K);
+  ctx.globalAlpha = opacity;
+  ctx.lineCap = 'round';
+  for (let i = 2; i >= 0; i--) {
+    const phase = E(u, i * 0.048, 0.88 + i * 0.03);
+    const px = -240 + 500 * phase - i * 29;
+    const py = (i === 1 ? -43 : i === 2 ? 46 : 0) + Math.sin(phase * Math.PI) * -25;
+    ctx.strokeStyle = 'rgba(250,245,223,.84)';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath(); ctx.moveTo(px - 98, py); ctx.quadraticCurveTo(px - 64, py + 5, px - 35, py); ctx.stroke();
+    ctx.save();
+    ctx.translate(px + 10, py + 24);
+    ctx.scale(i === 0 ? 1.06 : 0.9, i === 0 ? 1.06 : 0.9);
+    ctx.globalAlpha = opacity * 0.19;
+    drawAircraftSilhouette(color, '#3B3227');
+    ctx.restore();
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(i === 0 ? 1.06 : 0.9, i === 0 ? 1.06 : 0.9);
+    drawAircraftSilhouette('#D6BA8B', color);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawElements(t) {
   const el = S.elements || [];
   for (const e of el) if (e.type === 'riverGlow') drawRiverGlow(e, t);
@@ -1201,6 +1308,7 @@ function drawElements(t) {
   for (const e of el) if (e.type === 'squad') drawSquad(e, t);
   for (const e of el) if (e.type === 'smoke') drawSmoke(e, t);
   for (const e of el) if (e.type === 'engagement') drawEngagement(e, t);
+  for (const e of el) if (e.type === 'airSupport') drawAtlasAirSupport(e, t);
   for (const e of S.explosions || []) drawExplosion(e, t);
   for (const e of el) if (e.type === 'unit') drawUnit(e, t);
   const protectedBoxes = [];
@@ -1463,7 +1571,7 @@ window.renderFrame = (t) => {
   drawPaper(); drawHillshade(); drawContours();
   if (cinematic()) drawGraticule();
   drawRivers(); drawRoads(); drawGround(t);
-  if (cinematic()) { drawAtlasTerrain(); drawAtlasLandmarks(); drawAtlasPlaces(t); }
+  if (cinematic()) { drawAtlasControlZones(t); drawAtlasTerrain(); drawAtlasLandmarks(); drawAtlasPlaces(t); }
   else drawPlaces();
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
