@@ -23,6 +23,7 @@ const ATLAS = {
 
 let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null, REGIONAL_WATER = null;
 let FRAME_BOXES = [];
+const BATTLE_FLAGS = new Map();
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const E = (t, a, b) => clamp((t - a) / ((b - a) || 1e-9), 0, 1);
@@ -581,11 +582,11 @@ function drawRegionalLabels(t) {
   ctx.restore();
 }
 
-function drawAtlasPlaces(t) {
+function layoutAtlasPlaces(t) {
   const openingEnd = S.regionalOpening?.end;
-  if (openingEnd && t < openingEnd - 1) return;
+  if (openingEnd && t < openingEnd - 1) return [];
   const layout = FRAME_BOXES.map((box) => [box.x, box.y, box.x + box.w, box.y + box.h]);
-  const close = (S.elements || []).find((e) => e.type === 'engagement' && t >= e.t0 && t < e.t1);
+  const labels = [];
   const gateByName = new Map((S.atlas?.gates || []).map((gate) => [gate.name, gate]));
   const rank = { city: 0, pass: 1, tactical: 2, town: 3, ferry: 4, river: 5 };
   const ordered = [...PLACES].sort((a, b) => (rank[a.cls] ?? 6) - (rank[b.cls] ?? 6));
@@ -626,13 +627,16 @@ function drawAtlasPlaces(t) {
     const { box, dx, side, labelY } = chosen;
     layout.push(box);
     FRAME_BOXES.push({ x: box[0] - 6 * K, y: box[1] - 6 * K, w: box[2] - box[0] + 12 * K, h: box[3] - box[1] + 12 * K });
+    labels.push({ p, x, y, dx, size, water, prominent, side, labelY });
+  }
+  return labels;
+}
+function drawAtlasPlaces(labels, t) {
+  const openingEnd = S.regionalOpening?.end;
+  for (const { p, x, y, dx, size, water, prominent, side, labelY } of labels) {
     const color = p.color || ATLAS.ink;
     ctx.save();
     if (openingEnd) ctx.globalAlpha = E(t, openingEnd - 1, openingEnd);
-    if (close) {
-      const [ex, ey] = P(...close.at);
-      if (Math.hypot(ex - x, ey - y) < 110 * K) ctx.globalAlpha *= 0.57;
-    }
     if (p.cls !== 'city' && PL[p.cls]?.r !== 0) {
       ctx.fillStyle = '#FAEED1';
       ctx.strokeStyle = color;
@@ -1428,21 +1432,113 @@ function battleMarker(faction, x, y, facing, options = {}) {
   ctx.strokeStyle = '#FCFBF7';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  if (vehicle) ctx.roundRect(-14, -8, 28, 16, 3);
-  else {
-    ctx.moveTo(13, 0);
-    ctx.lineTo(-9, -8);
-    ctx.lineTo(-12, 0);
-    ctx.lineTo(-9, 8);
-    ctx.closePath();
-  }
+  ctx.roundRect(-14, -8, 28, 16, vehicle ? 3 : 1);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#FCFBF7';
-  ctx.fillRect(vehicle ? 4 : -4, -3, 2, 6);
   if (vehicle) {
+    ctx.fillRect(4, -3, 2, 6);
     ctx.fillStyle = '#303946';
     for (const wheel of [-9, 7]) for (const edge of [-10, 7]) ctx.fillRect(wheel, edge, 5, 3);
+  }
+  ctx.restore();
+}
+
+function drawBattleFlag(flag, x, y, w, h) {
+  if (flag !== 'red-army-1934') {
+    const image = BATTLE_FLAGS.get(flag);
+    if (!image) return;
+    const fit = Math.min(w / image.naturalWidth, h / image.naturalHeight);
+    const width = image.naturalWidth * fit, height = image.naturalHeight * fit;
+    ctx.drawImage(image, x + (w - width) / 2, y + (h - height) / 2, width, height);
+    return;
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / 60, h / 40);
+  ctx.fillStyle = '#C42630';
+  ctx.fillRect(0, 0, 60, 40);
+  ctx.fillStyle = '#FAD151';
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const angle = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 2.1 : 5;
+    const px = 50 + Math.cos(angle) * r, py = 9 + Math.sin(angle) * r;
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(32, 10); ctx.bezierCurveTo(48, 17, 39, 36, 26, 29);
+  ctx.bezierCurveTo(23, 28, 21, 25, 20, 22);
+  ctx.bezierCurveTo(26, 30, 43, 26, 32, 10);
+  ctx.fill();
+  ctx.translate(28, 21); ctx.rotate(-Math.PI / 4);
+  ctx.fillRect(-1.55, -5, 3.1, 21);
+  ctx.fillRect(-6, -8, 12, 4.2);
+  ctx.restore();
+}
+
+function battleInfantry(x, y, color) {
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#FCF4E3';
+  ctx.lineWidth = 2 * K;
+  ctx.beginPath(); ctx.arc(x, y - 5 * K, 4 * K, 0, Math.PI * 2); ctx.stroke(); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(x - 6 * K, y - K, 12 * K, 8 * K, [4 * K, 4 * K, 1, 1]);
+  ctx.stroke(); ctx.fill();
+}
+
+function drawBattleUnits(e, t, protectedBoxes) {
+  if (!e.units?.length || t < e.t0 || t >= e.t1) return;
+  const u = E(t, e.t0, e.t1);
+  const near = u >= 0.31;
+  const [contactX, contactY] = P(...e.at);
+  const fronts = new Map();
+  const waves = { red: 0, blue: 0 };
+  const overlaps = (box) => protectedBoxes.some((other) => box.x < other.x + other.w + 5 * K &&
+    box.x + box.w + 5 * K > other.x && box.y < other.y + other.h + 5 * K && box.y + box.h + 5 * K > other.y);
+  ctx.save();
+  const opacity = 1 - E(u, 0.87, 1);
+  for (const unit of e.units) {
+    const [x, y] = P(...unit.at);
+    const color = factionColor(unit.faction);
+    const outward = x < contactX ? -1 : 1;
+    const distance = Math.hypot(x - contactX, y - contactY);
+    if (distance < (fronts.get(unit.faction)?.distance ?? Infinity)) fronts.set(unit.faction, { y, color, outward, distance });
+    // 多支部队按输入顺序入画，标牌最终落在各自的叙事位置。
+    const delay = e.scale === 'grand' ? 0.036 * waves[unit.faction]++ : 0;
+    const arrive = easeIO(E(u, delay, 0.28 + delay));
+    ctx.globalAlpha = opacity * easeOut(E(u, delay, 0.11 + delay));
+    ctx.font = '700 ' + Math.round(28 * K) + 'px ' + FONT;
+    const flagSpace = unit.flag ? 68 : 0;
+    const w = near ? ctx.measureText(unit.label).width + (24 + flagSpace) * K : 36 * K;
+    const h = (near ? 46 : 20) * K;
+    const px = x - w / 2 + outward * (1 - arrive) * 48 * K, py = y - h / 2;
+    const position = (dx, dy) => ({ x: clamp(px + dx * K, 54 * K, W - w - 54 * K),
+      y: clamp(py + dy * K, atlasY(245) * K, H - h - 485 * K), w, h });
+    const box = [[0, 0], [0, -52], [0, 52], [82 * outward, 0], [0, -104], [0, 104]]
+      .map(([dx, dy]) => position(dx, dy)).find((candidate) => !overlaps(candidate)) ?? atlasCardBox(x, y, w, h, protectedBoxes);
+    protectedBoxes.push(box);
+    ctx.fillStyle = color;
+    ctx.fillRect(box.x, box.y, w, h);
+    ctx.strokeStyle = '#FCF4E3'; ctx.lineWidth = 2.5 * K; ctx.strokeRect(box.x, box.y, w, h);
+    if (!near) continue;
+    if (unit.flag) {
+      drawBattleFlag(unit.flag, box.x + 8 * K, box.y + 6 * K, 51 * K, 34 * K);
+      ctx.fillStyle = '#E6D9BE'; ctx.fillRect(box.x + 66 * K, box.y + 6 * K, K, h - 12 * K);
+    }
+    text(unit.label, box.x + (12 + flagSpace) * K, box.y + h / 2, { size: 28, color: '#fff', halo: null });
+  }
+  if (near) {
+    ctx.globalAlpha = opacity * E(u, 0.31, 0.42);
+    for (const { y, color, outward } of fronts.values()) {
+      const centerY = contactY + clamp(y - contactY, -60 * K, 60 * K);
+      const row = [68, 108, 148].flatMap((dx) => [0, 36, -36, 70, -70].map((dy) => ({
+        x: contactX + (outward * dx - 27) * K, y: centerY + (dy - 11) * K, w: 54 * K, h: 22 * K,
+      })))
+        .find((box) => !overlaps(box));
+      if (!row) continue;
+      for (const dx of [10, 27, 44]) battleInfantry(row.x + dx * K, row.y + 11 * K, color);
+      protectedBoxes.push(row);
+    }
   }
   ctx.restore();
 }
@@ -1452,6 +1548,15 @@ function drawEngagement(e, t) {
   const u = E(t, e.t0, e.t1);
   const opacity = easeOut(E(u, 0, 0.11)) * (1 - E(u, 0.87, 1));
   const [x, y] = P(...e.at);
+  for (const line of e.frontLines || []) {
+    const points = line.path.map((at) => P(...at));
+    ctx.save(); ctx.globalAlpha = opacity; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(...points[0]);
+    for (const point of points.slice(1)) ctx.lineTo(...point);
+    ctx.lineWidth = 9 * K; ctx.strokeStyle = '#FCF4E3'; ctx.stroke();
+    ctx.lineWidth = 5 * K; ctx.strokeStyle = factionColor(line.faction); ctx.stroke();
+    ctx.restore();
+  }
   const atlas = cinematic();
   const variant = e.variant || 'front';
   const scaleName = e.scale || 'battle';
@@ -1462,12 +1567,15 @@ function drawEngagement(e, t) {
   const close = easeIO(E(u, 0.06, 0.42));
   const gap = 146 - close * 46;
   const scale = (atlas ? 1.38 : 1.28) * (grand ? 1.16 : skirmish ? 0.92 : 1);
-  const rows = skirmish ? 3 : grand ? 7 : 5;
-  const rowGap = skirmish ? 40 : grand ? 27 : 34;
+  const rows = skirmish ? 1 : 2;
+  const rowGap = grand ? 66 : 55;
   const rowOffset = (i) => (i - (rows - 1) / 2) * rowGap;
   const attacker = e.faction === 'red' ? 'red' : 'blue';
   const defender = attacker === 'red' ? 'blue' : 'red';
   const attackSign = attacker === 'red' ? -1 : 1;
+  const marker = (faction, ...args) => {
+    if (!e.units?.some((unit) => unit.faction === faction)) battleMarker(faction, ...args);
+  };
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
@@ -1532,7 +1640,7 @@ function drawEngagement(e, t) {
     for (let i = 0; i < rows; i++) {
       ctx.save();
       ctx.globalAlpha = opacity * E(u, 0.02 + i * 0.012, 0.2 + i * 0.012);
-      battleMarker(defender, -attackSign * (gap * 0.56), rowOffset(i) * 0.72, attackSign, { arrival: 1 });
+      marker(defender, -attackSign * (gap * 0.56), rowOffset(i) * 0.72, attackSign, { arrival: 1 });
       ctx.restore();
     }
     const waves = skirmish ? 1 : grand ? 3 : 2;
@@ -1546,19 +1654,19 @@ function drawEngagement(e, t) {
         const dy = rowOffset(i) + (wave - (waves - 1) / 2) * rowGap * 0.42;
         ctx.save();
         ctx.globalAlpha = opacity * easeOut(E(u, wave * 0.05, 0.2 + wave * 0.05)) * (1 - wave * 0.14);
-        battleMarker(attacker, dx, dy, -attackSign, { arrival: adv, trail: atlas, size: 1 - wave * 0.06 });
+        marker(attacker, dx, dy, -attackSign, { arrival: adv, trail: atlas, size: 1 - wave * 0.06 });
         ctx.restore();
       }
     }
   } else if (variant === 'pincer') {
-    const n = skirmish ? 4 : grand ? 8 : 6;
+    const n = skirmish ? 1 : 3;
     const rx = gap * 0.34, ry = gap * 0.4;
     for (let k = 0; k < n; k++) {
       const a = k * Math.PI * 2 / n + 0.35;
       const px = Math.cos(a) * rx, py = Math.sin(a) * ry;
       ctx.save();
       ctx.globalAlpha = opacity * E(u, 0.02 + k * 0.01, 0.18 + k * 0.01);
-      battleMarker(defender, px, py, px < 0 ? 1 : -1, { size: 0.82 });
+      marker(defender, px, py, px < 0 ? 1 : -1, { size: 0.82 });
       ctx.restore();
     }
     const wings = skirmish ? 1 : grand ? 3 : 2;
@@ -1573,22 +1681,13 @@ function drawEngagement(e, t) {
           const dy = rowOffset(i) * (1 - wave * 0.16) + (wave - (wings - 1) / 2) * 11;
           ctx.save();
           ctx.globalAlpha = opacity * easeOut(E(u, wave * 0.05, 0.2 + wave * 0.05)) * (1 - wave * 0.12);
-          battleMarker(attacker, dx, dy, -side, { arrival: adv, trail: atlas, size: 1 - wave * 0.07 });
+          marker(attacker, dx, dy, -side, { arrival: adv, trail: atlas, size: 1 - wave * 0.07 });
           ctx.restore();
         }
       }
     }
-    ctx.save();
-    ctx.strokeStyle = factionColor(attacker);
-    ctx.globalAlpha = opacity * 0.5 * E(u, 0.2, 0.5) * (1 - E(u, 0.85, 1));
-    ctx.setLineDash([10, 9]);
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, gap * 0.82, gap * 0.62, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
   } else if (variant === 'breakout') {
-    const ringN = skirmish ? 6 : grand ? 12 : 8;
+    const ringN = skirmish ? 3 : 4;
     const rx = gap * 0.86, ry = gap * 0.6;
     for (let k = 0; k < ringN; k++) {
       const a = k * Math.PI * 2 / ringN + 0.2;
@@ -1596,27 +1695,16 @@ function drawEngagement(e, t) {
       if (px * attackSign > rx * 0.5) continue;
       ctx.save();
       ctx.globalAlpha = opacity * E(u, 0.02 + (k % 4) * 0.014, 0.2 + (k % 4) * 0.014);
-      battleMarker(defender, px, py, px < 0 ? 1 : -1, { size: 0.86 });
+      marker(defender, px, py, px < 0 ? 1 : -1, { size: 0.86 });
       ctx.restore();
     }
-    ctx.save();
-    ctx.strokeStyle = factionColor(defender);
-    ctx.globalAlpha = opacity * 0.55 * E(u, 0.12, 0.42) * (1 - E(u, 0.86, 1));
-    ctx.setLineDash([9, 8]);
-    ctx.lineWidth = 2.4;
-    const half = 0.55;
-    const base = attackSign === 1 ? 0 : Math.PI;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, base + half, base + Math.PI * 2 - half);
-    ctx.stroke();
-    ctx.restore();
     for (let i = 0; i < rows; i++) {
       const adv = easeIO(E(u, 0.1 + i * 0.014, 0.72 + i * 0.014));
       const dist = 26 + (gap + 150) * adv;
       const dy = rowOffset(i) * (0.55 + 0.5 * adv);
       ctx.save();
       ctx.globalAlpha = opacity * E(u, 0.04 + i * 0.014, 0.22 + i * 0.014);
-      battleMarker(attacker, attackSign * dist, dy, attackSign, { arrival: adv, trail: atlas });
+      marker(attacker, attackSign * dist, dy, attackSign, { arrival: adv, trail: atlas });
       ctx.restore();
     }
   } else {
@@ -1634,7 +1722,7 @@ function drawEngagement(e, t) {
           const dy = vehicle ? i * -2 + 11 : rowOffset(i) + wave * rowGap * 0.85;
           ctx.save();
           if (atlas) ctx.globalAlpha = opacity * E(u, i * 0.024 + wave * 0.02, i * 0.024 + 0.12 + wave * 0.02) * (wave ? 0.7 : 1);
-          battleMarker(faction, dx, dy, -side, { vehicle, arrival, trail: atlas && !vehicle });
+          marker(faction, dx, dy, -side, { vehicle, arrival, trail: atlas && !vehicle });
           ctx.restore();
         }
       }
@@ -1785,20 +1873,21 @@ function drawElements(t) {
   for (const e of el) if (e.type === 'flag') drawFlag(e, t);
   const protectedBoxes = cinematic() ? FRAME_BOXES.map((box) => ({ ...box })) : [];
   if (cinematic()) {
+    const protectPath = (points) => {
+      for (let i = 1; i < points.length; i++) {
+        const [x1, y1] = points[i - 1], [x2, y2] = points[i];
+        const pad = 7 * K;
+        protectedBoxes.push({ x: Math.min(x1, x2) - pad, y: Math.min(y1, y2) - pad,
+          w: Math.abs(x2 - x1) + pad * 2, h: Math.abs(y2 - y1) + pad * 2 });
+      }
+    };
     for (const e of el) {
       if (e.type === 'arrow' && t > e.t0 && (!e.t2 || t < e.t2 + 0.5)) {
         const u = easeIO(E(t, e.t0, e.t1 ?? e.t0 + 2));
-        const { pts } = pixelPathAt(smoothArrowPixels(e.path), u);
-        for (let i = 1; i < pts.length; i++) {
-          const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
-          const pad = 7 * K;
-          protectedBoxes.push({
-            x: Math.min(x1, x2) - pad,
-            y: Math.min(y1, y2) - pad,
-            w: Math.abs(x2 - x1) + pad * 2,
-            h: Math.abs(y2 - y1) + pad * 2,
-          });
-        }
+        protectPath(pixelPathAt(smoothArrowPixels(e.path), u).pts);
+      }
+      if (e.type === 'engagement' && t >= e.t0 && t < e.t1) {
+        for (const line of e.frontLines || []) protectPath(line.path.map((at) => P(...at)));
       }
       if (e.type !== 'unit' || t <= e.t0 || t >= (e.t1 ?? Infinity)) continue;
       const box = atlasUnitBox(e, ...P(...unitPos(e, t)));
@@ -1806,6 +1895,7 @@ function drawElements(t) {
       protectedBoxes.push(box);
     }
   }
+  for (const e of el) if (e.type === 'engagement') drawBattleUnits(e, t, protectedBoxes);
   for (const e of el) if (e.type === 'card') drawCard(e, t, protectedBoxes);
 }
 function richLine(str, hl, cx, y, size, atlas = false) {
@@ -2149,6 +2239,7 @@ window.renderFrame = (t) => {
   if (cinematic()) drawGraticule();
   drawRegionalWater(); drawRivers(); drawRoads(); drawGround(t);
   const controlLabels = cinematic() ? drawAtlasControlZones(t) : [];
+  let placeLabels = [];
   if (cinematic()) {
     for (const label of controlLabels) {
       if (label.fade > 0.02) FRAME_BOXES.push({ x: label.x - label.width / 2, y: label.y - 20 * K, w: label.width, h: 40 * K });
@@ -2161,11 +2252,12 @@ window.renderFrame = (t) => {
       const [fx, fy] = P(...flag.at);
       FRAME_BOXES.push(atlasFlagBox(fx, fy));
     }
-    drawAtlasPlaces(t);
+    placeLabels = layoutAtlasPlaces(t);
   } else drawPlaces();
   drawRegionalLabels(t);
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
+  drawAtlasPlaces(placeLabels, t);
   drawAtlasControlLabels(controlLabels);
   if ((cinematic() || S.presentation === 'briefing') && S.end && S.end.messageAt === undefined && t >= S.end.t0) {
     const dim = (cinematic() ? 0.86 : (S.end.dim ?? 0.74)) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
@@ -2234,6 +2326,15 @@ window.encoderFinish = async () => { await ENC.enc.flush(); ENC.enc.close(); ret
 (async function init() {
   const sceneUrl = Q.get('scene');
   S = await (await fetch(sceneUrl)).json();
+  const flags = new Set((S.elements || []).filter((element) => element.type === 'engagement')
+    .flatMap((element) => (element.units || []).map((unit) => unit.flag)).filter((flag) => flag && flag !== 'red-army-1934'));
+  await Promise.all([...flags].map(async (flag) => {
+    if (!/^flags\/[a-z0-9_-]+\.png$/i.test(flag)) throw new Error('无效的单集军旗路径：' + flag);
+    const image = new Image();
+    image.src = new URL(flag, new URL(sceneUrl, location.href)).href;
+    try { await image.decode(); } catch { throw new Error('军旗图像加载失败：' + flag); }
+    BATTLE_FLAGS.set(flag, image);
+  }));
   const geoUrl = new URL(S.geo, new URL(sceneUrl, location.href));
   GEO = await (await fetch(geoUrl)).json();
   if (S.regionalOpening) {

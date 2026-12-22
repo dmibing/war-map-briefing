@@ -34,9 +34,10 @@ const chapters = cinematic || scene.presentation === 'briefing' ? scene.timestam
 const times = chapters.flatMap((chapter) => {
   const cue = (scene.elements || []).find((e) => e.type === 'engagement' && e.t0 >= chapter.t0 && e.t1 <= chapter.t1);
   const previewAt = chapter.previewAt ?? (cue ? cue.t0 + 0.49 * (cue.t1 - cue.t0) : (chapter.t0 + chapter.t1) / 2);
+  const battleTimes = cue ? [cue.t0 + 0.18 * (cue.t1 - cue.t0), cue.t0 + 0.54 * (cue.t1 - cue.t0)] : [];
   const result = (scene.elements || []).find((e) => e.type === 'card' && e.operation === 'result' && e.t0 >= chapter.t0 && e.t1 <= chapter.t1);
   const resultAt = result ? result.t0 + 0.55 * (result.t1 - result.t0) : null;
-  return [...new Set([previewAt, ...(chapter.overviewAt === undefined ? [] : [chapter.overviewAt]), ...(resultAt === null ? [] : [resultAt])])].sort((a, b) => a - b);
+  return [...new Set([previewAt, ...battleTimes, ...(chapter.overviewAt === undefined ? [] : [chapter.overviewAt]), ...(resultAt === null ? [] : [resultAt])])].sort((a, b) => a - b);
 });
 if (scene.end?.messageAt !== undefined) times.splice(times.length - 1, 0, scene.end.t0 + 2.5);
 const bodyStart = scene.cover ? scene.cover.t1 : 0;

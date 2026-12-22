@@ -297,7 +297,7 @@ function compileAirSupport(input, location, chapter, point) {
 }
 
 function contactCue(input, location, chapter, point, atlas) {
-  fields(input, location, ['variant', 'at', 'beat', 'faction', 'scale', 'result', 'losses', ...(atlas ? ['fire'] : [])]);
+  fields(input, location, ['variant', 'at', 'beat', 'faction', 'scale', 'result', 'losses', 'units', 'frontLines', ...(atlas ? ['fire'] : [])]);
   const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery', 'barrage']) : undefined;
   const result = displayText(input.result, location + '.result', 24);
   if (!isObject(input.losses)) throw new Error(location + '.losses 需要双方伤亡说明');
@@ -309,6 +309,10 @@ function contactCue(input, location, chapter, point, atlas) {
   const beat = chapterBeat(input.beat ?? 2, location + '.beat', chapter.count);
   const desiredStart = chapter.t0 + (beat - 1) * BEAT + 1.4 - CONTACT_DURATION * 0.49;
   const t0 = round(Math.max(chapter.t0 + 1.2, Math.min(chapter.contentEnd - CONTACT_DURATION, desiredStart)));
+  const units = input.units ?? [];
+  const frontLines = input.frontLines ?? [];
+  if (!Array.isArray(units) || units.length > 6) throw new Error(location + '.units 需要至多六支部队');
+  if (!Array.isArray(frontLines) || frontLines.length > 2) throw new Error(location + '.frontLines 需要至多两段阵线');
   return {
     type: 'engagement',
     ...(fire ? { fire } : {}),
@@ -318,6 +322,27 @@ function contactCue(input, location, chapter, point, atlas) {
     at: input.at === undefined ? [...chapter.focus] : point(input.at, location + '.at'),
     t0,
     t1: round(t0 + CONTACT_DURATION),
+    units: units.map((unit, i) => {
+      const where = `${location}.units[${i}]`;
+      fields(unit, where, ['at', 'faction', 'label', 'flag']);
+      if (unit.flag !== undefined && unit.flag !== 'red-army-1934' &&
+          !(typeof unit.flag === 'string' && /^flags\/[a-z0-9_-]+\.png$/i.test(unit.flag))) {
+        throw new Error(where + '.flag 需为 red-army-1934 或单集目录内的 flags/<文件名>.png');
+      }
+      return {
+        at: point(unit.at, where + '.at'),
+        faction: choices(unit.faction, where + '.faction', ['red', 'blue']),
+        label: namedFormation(unit.label, where + '.label', 10),
+        ...(unit.flag === undefined ? {} : { flag: unit.flag }),
+      };
+    }),
+    frontLines: frontLines.map((line, i) => {
+      const where = `${location}.frontLines[${i}]`;
+      fields(line, where, ['faction', 'path']);
+      const positions = mapPath(line.path, where + '.path', point);
+      if (positions.length > 12) throw new Error(where + '.path 至多十二个点');
+      return { faction: choices(line.faction, where + '.faction', ['red', 'blue']), path: positions };
+    }),
     result,
     losses,
   };
@@ -569,6 +594,14 @@ export function buildScene(episode, story) {
         camera.push({ t: coverDuration, center: [...focus], zoom: round(zoom - 0.12) });
       }
       camera.push({ t: round(t0 + CAMERA_SETTLE), center: [...focus], zoom, ease: 'io' });
+    }
+    if (contact?.units.length) {
+      camera.push({ t: contact.t0, center: [...focus], zoom });
+      camera.push({ t: contactPreview(contact, t0), center: [...focus], zoom: round(Math.min(18, zoom + 0.28)), ease: 'io' });
+      if (contact.t1 < t1) {
+        const chapterProgress = (contact.t1 - t0) / (t1 - t0);
+        camera.push({ t: contact.t1, center: [...focus], zoom: round(zoom + chapterProgress * ZOOM_DRIFT[kind]), ease: 'io' });
+      }
     }
     camera.push({ t: t1, center: [...focus], zoom: round(zoom + ZOOM_DRIFT[kind]), ease: 'linear' });
     const previewAt = last ? contentEnd + (stats.length ? 9 : 2) :

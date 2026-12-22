@@ -55,6 +55,26 @@ test('unsupported style overrides cannot override the visual contract', () => {
   assert.throws(() => buildScene(episode, input));
 });
 
+test('battle units and sourced front lines resolve places and request a closer shot', () => {
+  const input = structuredClone(story);
+  const battle = input.chapters.find((chapter) => chapter.kind === 'battle');
+  const at = battle.engagement.at ?? battle.focus;
+  battle.engagement.units = [
+    { faction: 'red', at, label: '第343旅', flag: 'flags/formation.png' },
+    { faction: 'blue', at, label: '第5师团' },
+  ];
+  battle.engagement.frontLines = [{ faction: 'red', path: [at, [114.15, 39.28]] }];
+  const scene = buildScene(episode, input);
+  const cue = scene.elements.find((element) => element.type === 'engagement');
+  assert.deepEqual(cue.units[0].at, cue.at);
+  assert.equal(cue.units[0].flag, 'flags/formation.png');
+  assert.equal(cue.units[1].flag, undefined);
+  assert.deepEqual(cue.frontLines[0].path, [cue.at, [114.15, 39.28]]);
+  assert.ok(scene.camera.some((key) => key.t > cue.t0 && key.t < cue.t1 && key.zoom > battle.zoom));
+  battle.engagement.units[0].flag = '../formation.png';
+  assert.throws(() => buildScene(episode, input), /units\[0\]\.flag/);
+});
+
 test('a battle without a preset is rejected before rendering', () => {
   const input = structuredClone(story);
   delete input.chapters.find((chapter) => chapter.kind === 'battle').engagement;

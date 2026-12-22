@@ -330,12 +330,17 @@ if (briefing) {
         err('engagement 须完整落在标有 kind: battle 的章节内');
       }
       const phases = cinematic ? [0.20, 0.49, 0.78] : [0.49];
+      const battlePoints = [...(cue.units || []).map((unit) => unit.at), ...(cue.frontLines || []).flatMap((line) => line.path)];
       const t = phases.map((p) => cue.t0 + p * (cue.t1 - cue.t0)).find((time) => {
         const xy = project(time, cue.at);
         return !xy || xy[0] < W * 0.25 || xy[0] > W * 0.75 || xy[1] < H * 0.25 || xy[1] > H * 0.65;
       });
       if (t !== undefined) {
         err('engagement 在 ' + t.toFixed(1) + ' 秒未给左右双方标记留足画面空间');
+      }
+      if (phases.some((phase) => battlePoints.some((point) => !onScreen(cue.t0 + phase * (cue.t1 - cue.t0), point) ||
+          !inBox(point)))) {
+        err('engagement 的部队或阵线超出交战镜头，请调整 focus / zoom 或核对点位');
       }
     }
     if (cinematic) {
