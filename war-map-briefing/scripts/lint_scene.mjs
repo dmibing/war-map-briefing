@@ -370,6 +370,16 @@ if (briefing) {
         }
       }
     }
+    if (cinematic) {
+      for (const [i, e] of els.entries()) {
+        if (e.type !== 'arrow' || e.arrowhead === false) continue;
+        const endTime = e.t1 ?? e.t0 + 2;
+        const points = e.path.map((point) => project(endTime, point));
+        if (points.some((point) => !pointInMap(point, 16))) {
+          err('elements[' + i + ']（arrow）的起点、终点或控制点在箭头完成时不在画面安全区：调整 focus / zoom，让 A→B 整段入镜，或接一个有重叠的镜头');
+        }
+      }
+    }
     if (cinematic && S.atlas) {
       for (const zone of els.filter((element) => element.type === 'controlZone')) {
         const t = zone.t0 + Math.min(1.3, (zone.t1 - zone.t0) / 2);

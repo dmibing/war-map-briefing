@@ -129,7 +129,7 @@ test('v2 compiles air support and requires a matching preset for explicit narrat
   assert.deepEqual(scene.elements.filter((e) => e.type === 'airSupport').map((e) => [e.variant, e.faction]), [['support', 'blue']]);
   const missingAir = structuredClone(story);
   delete missingAir.chapters.find((c) => c.airSupport).airSupport;
-  assert.throws(() => buildScene(episode, missingAir), /airSupport: support/);
+  assert.throws(() => buildScene(episode, missingAir), /airSupport/);
   const missingArtillery = structuredClone(story);
   missingArtillery.chapters.find((c) => c.title === '团城口正面争夺').engagement.fire = 'impact';
   assert.throws(() => buildScene(episode, missingArtillery), /engagement.fire: artillery/);
@@ -138,7 +138,10 @@ test('v2 compiles air support and requires a matching preset for explicit narrat
 test('larger battle presets, scales and barrage fire compile for campaign openings', () => {
   for (const [variant, scale, fire] of [['assault', 'grand', 'barrage'], ['pincer', 'grand', 'artillery'], ['breakout', 'skirmish', 'barrage']]) {
     const input = structuredClone(story);
-    input.chapters.find((chapter) => chapter.engagement).engagement = { variant, scale, fire };
+    const engagement = input.chapters.find((chapter) => chapter.engagement).engagement;
+    engagement.variant = variant;
+    engagement.scale = scale;
+    engagement.fire = fire;
     const scene = buildScene(episode, input);
     const cue = scene.elements.find((element) => element.type === 'engagement' && element.variant === variant);
     assert.equal(cue.scale, scale);
@@ -147,7 +150,7 @@ test('larger battle presets, scales and barrage fire compile for campaign openin
   const input = structuredClone(story);
   input.chapters.find((chapter) => chapter.engagement).engagement.variant = 'straight-single-line';
   assert.throws(() => buildScene(episode, input), /variant/);
-  input.chapters.find((chapter) => chapter.engagement).engagement = { variant: 'front', fire: 'impact', scale: 'huge' };
+  Object.assign(input.chapters.find((chapter) => chapter.engagement).engagement, { variant: 'front', fire: 'impact', scale: 'huge' });
   assert.throws(() => buildScene(episode, input), /scale/);
 });
 
@@ -207,6 +210,72 @@ test('army identity sets color independently of the faction slot', () => {
   assert.equal(buildScene(episode, input).factionColors.red, '#A52833');
   input.armies = { red: 'japanese' };
   assert.throws(() => buildScene(episode, input), /冲突/);
+});
+
+test('enemy cooperation cards use enemy deployment wording', () => {
+  const scene = buildScene(episode, story);
+  const cards = scene.elements.filter((element) => element.type === 'card' && element.operation === 'cooperation');
+  assert.equal(cards.find((card) => card.faction === 'blue').title, '敌军部署');
+  assert.equal(cards.find((card) => card.faction === 'red').title, '作战协同');
+  const flipped = buildScene(episode, { ...story, enemy: 'red' });
+  const flippedCards = flipped.elements.filter((element) => element.type === 'card' && element.operation === 'cooperation');
+  assert.equal(flippedCards.find((card) => card.faction === 'red').title, '敌军部署');
+  assert.equal(flippedCards.find((card) => card.faction === 'blue').title, '作战协同');
+});
+
+test('command cards require school and courtesy for the top commanders', () => {
+  const missingSchool = structuredClone(story);
+  delete missingSchool.chapters[0].command[0].school;
+  assert.throws(() => buildScene(episode, missingSchool), /school/);
+  const missingCourtesy = structuredClone(story);
+  delete missingCourtesy.chapters[0].command[0].courtesy;
+  assert.throws(() => buildScene(episode, missingCourtesy), /courtesy/);
+  const missingOtherSchool = structuredClone(story);
+  delete missingOtherSchool.chapters.find((chapter) => chapter.title === '日军两路进逼').command.find((command) => command.leader === '三浦敏事').school;
+  assert.throws(() => buildScene(episode, missingOtherSchool), /school/);
+  const scene = buildScene(episode, story);
+  const top = scene.elements.find((element) => element.type === 'card' && element.operation === 'command' && element.faction === 'red');
+  assert.deepEqual(top.lines.slice(0, 2), ['字 百川', '学校 日本陆军士官学校']);
+});
+
+test('battle results require outcome and both sides of losses', () => {
+  const noResult = structuredClone(story);
+  delete noResult.chapters.find((chapter) => chapter.engagement).engagement.result;
+  assert.throws(() => buildScene(episode, noResult), /result/);
+  const noLosses = structuredClone(story);
+  delete noLosses.chapters.find((chapter) => chapter.engagement).engagement.losses.blue;
+  assert.throws(() => buildScene(episode, noLosses), /losses/);
+  const scene = buildScene(episode, story);
+  assert.equal(scene.elements.filter((element) => element.operation === 'result').length, 3);
+});
+
+test('campaign openings require deployment markers for both sides', () => {
+  const noUnits = structuredClone(story);
+  noUnits.chapters[0].motifs = noUnits.chapters[0].motifs.filter((motif) => motif.type !== 'unit');
+  assert.throws(() => buildScene(episode, noUnits), /unit 兵力部署/);
+  const oneSide = structuredClone(story);
+  oneSide.chapters[0].motifs = oneSide.chapters[0].motifs.filter((motif) => motif.type !== 'unit' || motif.faction !== 'blue');
+  assert.throws(() => buildScene(episode, oneSide), /unit 兵力部署/);
+});
+
+test('force strength appears in the header legend', () => {
+  const scene = buildScene(episode, { ...story, strength: { red: '约3.5万人', blue: '约40万人' } });
+  assert.equal(scene.legend.items[0].strength, '约3.5万人');
+  assert.equal(scene.legend.items[1].strength, '约40万人');
+});
+
+test('continuing route segments must connect end to start', () => {
+  const input = structuredClone(story);
+  const arrows = input.chapters.find((chapter) => chapter.motifs?.filter((motif) => motif.type === 'arrow').length >= 2).motifs.filter((motif) => motif.type === 'arrow');
+  arrows[0].route = '两路日军';
+  arrows[1].route = '两路日军';
+  assert.throws(() => buildScene(episode, input), /首尾相接/);
+});
+
+test('walled place flags must be boolean', () => {
+  const input = structuredClone(episode);
+  input.places[0].walled = 'yes';
+  assert.throws(() => buildScene(input, story), /walled/);
 });
 
 test('closing casualty data gets a separate card and requires its source note', () => {

@@ -24,7 +24,7 @@ function armyFromName(name) {
 const KINDS = ['overview', 'advance', 'battle', 'turning', 'outcome'];
 const ZOOM_DRIFT = { overview: 0.08, advance: 0.1, battle: 0.14, turning: 0.08, outcome: -0.1 };
 const MOTIF_FIELDS = {
-  arrow: ['faction', 'path', 'intent'],
+  arrow: ['faction', 'path', 'intent', 'route'],
   unit: ['faction', 'at', 'path', 'label', 'sub'],
   card: ['faction', 'at', 'title', 'lines'],
   mark: ['at', 'text'],
@@ -100,6 +100,7 @@ function mapInput(episode) {
     const where = 'episode.places[' + i + ']';
     if (!isObject(place) || typeof place.name !== 'string' || !place.name.trim()) throw new Error(where + ' 需要地名');
     if (places.has(place.name)) throw new Error(where + ' 的地名「' + place.name + '」重复，无法按名称定位');
+    if (place.walled !== undefined && typeof place.walled !== 'boolean') throw new Error(where + '.walled 需为布尔值');
     places.set(place.name, point(place.at, where + '.at'));
   }
   return { point, placeNames: [...places.keys()] };
@@ -184,10 +185,12 @@ function compileMotif(input, location, chapter, point) {
     case 'arrow': {
       const intent = choices(input.intent ?? 'movement', location + '.intent', ['movement', 'road', 'withdrawal']);
       const path = mapPath(input.path, location + '.path', point);
+      const route = input.route === undefined ? undefined : displayText(input.route, location + '.route', 20);
       return {
         ...cue,
         faction: faction(intent === 'road' ? ['dark'] : ['red', 'blue']),
         path,
+        ...(route ? { route } : {}),
         width: intent === 'road' ? 7 : 13,
         style: intent === 'movement' ? 'solid' : 'dashed',
         arrowhead: intent !== 'road',
@@ -232,20 +235,35 @@ function operationalCue(input, location, chapter, point, role) {
   const card = { type: 'card', beat: input?.beat, faction: input?.faction, at: input?.at };
   choices(card.faction, location + '.faction', ['red', 'blue']);
   if (role === 'command') {
-    fields(input, location, ['beat', 'faction', 'at', 'leader', 'formation', 'role']);
-    card.title = displayText(input.leader, location + '.leader', 13);
-    card.lines = [namedFormation(input.formation, location + '.formation', 14), displayText(input.role, location + '.role', 14)];
-  } else {
-    fields(input, location, ['beat', 'faction', 'at', 'units']);
-    if (!Array.isArray(input.units) || input.units.length !== 2) throw new Error(location + ' 需要两支协同部队');
-    card.title = '作战协同';
-    card.lines = input.units.map((unit, i) => {
-      const where = location + '.units[' + i + ']';
-      fields(unit, where, ['formation', 'role']);
-      return namedFormation(unit.formation, where + '.formation', 9) + ' · ' + displayText(unit.role, where + '.role', 8);
-    });
-    if (input.units[0].formation.trim() === input.units[1].formation.trim()) throw new Error(location + ' 两支协同部队应为不同番号');
+    fields(input, location, ['beat', 'faction', 'at', 'leader', 'formation', 'role', 'courtesy', 'school']);
+    const title = displayText(input.leader, location + '.leader', 13);
+    const formation = namedFormation(input.formation, location + '.formation', 14);
+    const duty = displayText(input.role, location + '.role', 14);
+    const courtesy = input.courtesy === undefined ? undefined : displayText(input.courtesy, location + '.courtesy', 8);
+    const school = input.school === undefined ? undefined : displayText(input.school, location + '.school', 16);
+    card.title = title;
+    card.lines = [formation, duty];
+    const compiled = compileMotif(card, location, chapter, point);
+    compiled.operation = role;
+    if (courtesy !== undefined) compiled.courtesy = courtesy;
+    if (school !== undefined) compiled.school = school;
+    compiled.lines = [
+      ...(courtesy !== undefined ? ['字 ' + courtesy] : []),
+      ...(school !== undefined ? ['学校 ' + school] : []),
+      formation,
+      duty,
+    ];
+    return compiled;
   }
+  fields(input, location, ['beat', 'faction', 'at', 'units']);
+  if (!Array.isArray(input.units) || input.units.length !== 2) throw new Error(location + ' 需要两支协同部队');
+  card.title = '作战协同';
+  card.lines = input.units.map((unit, i) => {
+    const where = location + '.units[' + i + ']';
+    fields(unit, where, ['formation', 'role']);
+    return namedFormation(unit.formation, where + '.formation', 9) + ' · ' + displayText(unit.role, where + '.role', 8);
+  });
+  if (input.units[0].formation.trim() === input.units[1].formation.trim()) throw new Error(location + ' 两支协同部队应为不同番号');
   return { ...compileMotif(card, location, chapter, point), operation: role };
 }
 
@@ -289,8 +307,15 @@ function compileAirSupport(input, location, chapter, point) {
 }
 
 function contactCue(input, location, chapter, point, atlas) {
-  fields(input, location, ['variant', 'at', 'beat', 'faction', 'scale', ...(atlas ? ['fire'] : [])]);
+  fields(input, location, ['variant', 'at', 'beat', 'faction', 'scale', 'result', 'losses', ...(atlas ? ['fire'] : [])]);
   const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery', 'barrage']) : undefined;
+  const result = displayText(input.result, location + '.result', 24);
+  if (!isObject(input.losses)) throw new Error(location + '.losses 需要双方伤亡说明');
+  fields(input.losses, location + '.losses', ['red', 'blue']);
+  const losses = {
+    red: displayText(input.losses.red, location + '.losses.red', 16),
+    blue: displayText(input.losses.blue, location + '.losses.blue', 16),
+  };
   const beat = chapterBeat(input.beat ?? 2, location + '.beat', chapter.count);
   const desiredStart = chapter.t0 + (beat - 1) * BEAT + 1.4 - CONTACT_DURATION * 0.49;
   const t0 = round(Math.max(chapter.t0 + 1.2, Math.min(chapter.contentEnd - CONTACT_DURATION, desiredStart)));
@@ -303,6 +328,8 @@ function contactCue(input, location, chapter, point, atlas) {
     at: input.at === undefined ? [...chapter.focus] : point(input.at, location + '.at'),
     t0,
     t1: round(t0 + CONTACT_DURATION),
+    result,
+    losses,
   };
 }
 
@@ -360,7 +387,7 @@ function compileRegionalOpening(episode, point, placeNames) {
 
 export function buildScene(episode, story) {
   const { point, placeNames } = mapInput(episode);
-  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters', 'cover']);
+  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters', 'cover', 'enemy', 'strength']);
   const regionalOpening = compileRegionalOpening(episode, point, placeNames);
   const version = choices(story.version ?? 1, 'story.version', [1, 2]);
   const atlas = version === 2 ? compileAtlas(episode.atlas, point) : null;
@@ -394,14 +421,25 @@ export function buildScene(episode, story) {
   fields(names, 'story.legend', ['red', 'blue']);
   const armies = story.armies ?? {};
   fields(armies, 'story.armies', ['red', 'blue']);
+  const enemy = choices(story.enemy ?? 'blue', 'story.enemy', ['red', 'blue']);
+  const strengthInput = story.strength ?? {};
+  fields(strengthInput, 'story.strength', ['red', 'blue']);
+  const strength = {};
+  for (const faction of ['red', 'blue']) {
+    if (strengthInput[faction] !== undefined) strength[faction] = displayText(strengthInput[faction], 'story.strength.' + faction, 11);
+  }
   const factionColors = {};
+  const factionArmies = {};
   const legendItems = ['red', 'blue'].map((faction) => {
     const label = displayText(names[faction], 'story.legend.' + faction, 12);
     const inferred = armyFromName(label);
     const army = armies[faction] === undefined ? inferred : choices(armies[faction], 'story.armies.' + faction, Object.keys(ARMY_COLORS));
     if (inferred && inferred !== army) throw new Error('阵营名称「' + label + '」与 story.armies 冲突');
-    if (army) factionColors[faction] = ARMY_COLORS[army];
-    return { color: factionColors[faction] ?? FACTIONS[faction], label };
+    if (army) {
+      factionColors[faction] = ARMY_COLORS[army];
+      factionArmies[faction] = army;
+    }
+    return { color: factionColors[faction] ?? FACTIONS[faction], label, ...(strength[faction] ? { strength: strength[faction] } : {}) };
   });
   if (legendItems[0].label === legendItems[1].label) throw new Error('story.legend 的两方名称需区分');
   const closing = story.closing ?? {};
@@ -469,6 +507,16 @@ export function buildScene(episode, story) {
     }
     if (kind !== 'battle' && input.engagement !== undefined) throw new Error(location + ' 仅 battle 章节可配 engagement');
     const contact = kind === 'battle' ? contactCue(input.engagement, location + '.engagement', chapter, point, atlas) : null;
+    const battleResult = contact ? {
+      type: 'card',
+      operation: 'result',
+      faction: 'dark',
+      at: contact.at,
+      title: '战果',
+      lines: [contact.result, legendItems[0].label + '：' + contact.losses.red, legendItems[1].label + '：' + contact.losses.blue],
+      t0: round(Math.min(contact.t1 + 0.1, chapter.contentEnd - 3)),
+      t1: round(chapter.contentEnd - 0.15),
+    } : null;
 
     const declaredZones = input.control ?? [];
     if (!Array.isArray(declaredZones) || declaredZones.length > 8) throw new Error(location + '.control 每章至多八个控制区');
@@ -509,8 +557,11 @@ export function buildScene(episode, story) {
     const airSupport = input.airSupport === undefined ? null : compileAirSupport(input.airSupport, location + '.airSupport', chapter, point);
     if (atlas) {
       const text = input.captions.flat().filter((line) => typeof line === 'string' && !/没有|未能|未见|取消|缺乏/.test(line)).join(' ');
-      if (/飞机支援|飞机掩护|航空兵支援|获得空援|发动空袭/.test(text) && airSupport?.variant !== 'support') {
-        throw new Error(location + ' 已提及空中支援，须配 airSupport: support 预设');
+      if (/飞机|航空兵|空军|空袭|机群|轰炸机|空中支援|空中掩护/.test(text) && !airSupport) {
+        throw new Error(location + ' 已提及飞机或空中行动，须配 airSupport 预设（flyover 或 support）');
+      }
+      if (/飞机支援|飞机掩护|航空兵支援|获得空援|发动空袭|空中支援|空中掩护|飞机轰炸|敌机轰炸|日机轰炸|机群轰炸/.test(text) && airSupport?.variant !== 'support') {
+        throw new Error(location + ' 已提及空中支援或空袭，须配 airSupport: support 预设');
       }
       if (/炮火|炮击|炮兵支援/.test(text) && !['artillery', 'barrage'].includes(contact?.fire)) {
         throw new Error(location + ' 已提及炮火，须配 engagement.fire: artillery 或 barrage');
@@ -543,7 +594,32 @@ export function buildScene(episode, story) {
     });
     elements.push(focusPulse, ...motifs);
     if (contact) elements.push(contact);
+    if (battleResult) elements.push(battleResult);
     if (airSupport) elements.push(airSupport);
+  }
+
+  for (const element of elements) {
+    if (element.type === 'card' && element.operation === 'cooperation' && element.faction === enemy) {
+      element.title = '敌军部署';
+    }
+  }
+  const routeChains = new Map();
+  for (const element of elements) {
+    if (element.type !== 'arrow' || !element.route) continue;
+    const chain = routeChains.get(element.route) ?? { faction: element.faction, arrows: [] };
+    if (chain.faction !== element.faction) throw new Error('路线「' + element.route + '」的 faction 前后不一致');
+    chain.arrows.push(element);
+    routeChains.set(element.route, chain);
+  }
+  for (const [route, chain] of routeChains) {
+    chain.arrows.sort((a, b) => a.t0 - b.t0);
+    for (let i = 1; i < chain.arrows.length; i++) {
+      const previous = chain.arrows[i - 1], current = chain.arrows[i];
+      const end = previous.path[previous.path.length - 1], start = current.path[0];
+      if (Math.hypot(end[0] - start[0], end[1] - start[1]) > 0.002) {
+        throw new Error('路线「' + route + '」的箭头必须首尾相接：前一段终点 ' + end.join(', ') + ' 与后一段起点 ' + start.join(', ') + ' 不一致，请补齐连接段');
+      }
+    }
   }
 
   if (scope === 'campaign' && !['advance', 'battle', 'turning'].every((kind) => timestamp.some((chapter) => chapter.kind === kind))) {
@@ -554,6 +630,33 @@ export function buildScene(episode, story) {
   if (scope === 'campaign' && controlSides.size !== 2) throw new Error('完整战役须展示双方据史料标示的控制区');
   if (scope === 'campaign' && episode.mapRegion === 'china' && hasOccupiedArea && !hasControlOverview) {
     throw new Error('完整战役出现占领区时必须有一镜展示战役尺度的占领态势');
+  }
+  const commandCards = elements.filter((element) => element.type === 'card' && element.operation === 'command').sort((a, b) => a.t0 - b.t0);
+  const topCommands = {};
+  for (const faction of ['red', 'blue']) {
+    const first = commandCards.find((card) => card.faction === faction);
+    if (first) topCommands[faction] = first;
+  }
+  if (atlas) {
+    for (const card of commandCards) {
+      if (!card.school) throw new Error('指挥官指挥卡必须填写 school（学校/军校）');
+    }
+    for (const engagement of elements.filter((element) => element.type === 'engagement')) {
+      for (const faction of ['red', 'blue']) {
+        const top = topCommands[faction];
+        if (!top) throw new Error('交战前须先用小卡片介绍双方最高将领');
+        if (top.t0 >= engagement.t0) throw new Error('交战前须先介绍' + faction + '方最高将领：指挥卡必须在交战开始前出现');
+        if (!top.school) throw new Error('双方最高将领的指挥卡必须填写 school（学校/军校）');
+        if (factionArmies[faction] !== 'japanese' && !top.courtesy) throw new Error('中方最高将领的指挥卡必须填写 courtesy（字）');
+      }
+    }
+  }
+  if (scope === 'campaign') {
+    const first = timestamp[0];
+    const firstUnits = elements.filter((element) => element.type === 'unit' && element.t0 >= first.t0 && element.t0 < first.t1);
+    const counts = { red: 0, blue: 0 };
+    for (const unit of firstUnits) counts[unit.faction]++;
+    if (counts.red < 2 || counts.blue < 2) throw new Error('完整战役首章需要双方各至少两个 unit 兵力部署标记');
   }
   const end = { t0: contentEnd, dim: 0.68, y: 760, line: closingLine, lineSize: 84 };
   if (closingSub !== undefined) end.sub = closingSub;

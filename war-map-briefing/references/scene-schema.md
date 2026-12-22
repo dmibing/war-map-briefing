@@ -25,7 +25,7 @@
 | rivers | object | 从 OpenStreetMap 抓河流：`{ bbox: [西, 南, 东, 北], names: ["长江", "乌江"], cls: { "长江": "major" }, keep: [西, 南, 东, 北] }`。`names` 按 OSM 的 `name` 标签精确匹配，不给就抓范围内全部河流；`cls` 把干流标成 `major`；`keep` 只留战场范围内的河段（同名河流在别处也有时用）。抓取结果会打印河名与段数，对不上就改 `names` |
 | riverSources | array | 本地河流折线：`{ name, cls: "main" 或 "major", path, key?, encoding? }`。可与 rivers 同时用，同名会合并 |
 | roads | object | `{ bbox }`：抓现代道路与铁路。历史战役默认不写这个字段：现代路网和当时不一样 |
-| places | array | 地名：`{ name, at: [经度, 纬度], cls, minZoom, note?, color? }` |
+| places | array | 地名：`{ name, at: [经度, 纬度], cls, minZoom, note?, color?, walled? }` |
 
 ### areas
 
@@ -48,7 +48,9 @@
 | pass | 关隘 | 24 |
 | tactical | 战场地点（常带 note「位置示意」） | 26 |
 
-`minZoom` 是这个地名开始显示的镜头缩放：全景 9 只放城市，县城 9.6–10，渡口与关隘 10.6，战术地点 11.4 以上。
+`minZoom` 是这个地名开始显示的镜头缩放：全景 9 只放城市，县城 9.6–10，渡口与关隘 10.6，战术地点 11.4 以上。完整战役应尽量收录战区的大小城镇、渡口和关隘；需要它们在全景出现时调低 `minZoom`，不要为了画面简洁隐藏地名。
+
+`cls: "city"` 的地点由引擎绘制城楼/建筑符号；需要表现城防且有城垣依据时，在该地点加 `"walled": true`，引擎在城市外围加环城城墙示意。没有依据的城镇不要加城墙；建筑与城墙均属地图示意。
 
 ## 竖幅取景
 

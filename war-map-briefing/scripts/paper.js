@@ -22,6 +22,7 @@ const ATLAS = {
 };
 
 let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null, REGIONAL_WATER = null;
+let FRAME_BOXES = [];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const E = (t, a, b) => clamp((t - a) / ((b - a) || 1e-9), 0, 1);
@@ -312,6 +313,54 @@ function drawGateTower(x, y, scale, form) {
   ctx.restore();
 }
 
+function cityIconScale() { return K * (0.68 + 0.72 * E(CAM.zl, 9, 12.2)); }
+function cityIconHalf(p) { return (p.walled ? 36 : 30) * cityIconScale(); }
+function drawCityWall(x, y, scale, p) {
+  const rnd = mulberry32(1935 + Math.round(p.at[0] * 1000 + p.at[1] * 2500));
+  const n = 9, radius = 30 * scale, points = [];
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2 + 0.18;
+    const r = radius * (0.88 + (rnd() - 0.5) * 0.18);
+    points.push([x + Math.cos(a) * r, y + Math.sin(a) * r * 0.72]);
+  }
+  ctx.save();
+  ctx.beginPath();
+  points.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(238,214,170,0.38)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(82,60,44,0.30)'; ctx.lineWidth = 8.5 * scale; ctx.stroke();
+  ctx.strokeStyle = '#AA8F6E'; ctx.lineWidth = 5.8 * scale; ctx.stroke();
+  ctx.setLineDash([4.6 * scale, 3.8 * scale]);
+  ctx.strokeStyle = '#55483A'; ctx.lineWidth = 2.8 * scale; ctx.stroke();
+  ctx.setLineDash([]);
+  for (const [px, py] of points) {
+    ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.1 * scale;
+    ctx.fillRect(px - 3.5 * scale, py - 7 * scale, 7 * scale, 7 * scale);
+    ctx.strokeRect(px - 3.5 * scale, py - 7 * scale, 7 * scale, 7 * scale);
+    ctx.fillStyle = '#6C5846';
+    for (let tooth = -1; tooth <= 1; tooth++) ctx.fillRect(px + (tooth * 2.4 - 0.7) * scale, py - 9 * scale, 1.4 * scale, 2 * scale);
+  }
+  ctx.restore();
+}
+function drawCityIcon(p, x, y) {
+  const scale = cityIconScale();
+  ctx.save();
+  if (p.walled === true) drawCityWall(x, y, scale, p);
+  drawGateTower(x, y, scale * (p.walled === true ? 0.72 : 0.78), 'tower');
+  ctx.restore();
+}
+function drawAtlasCities() {
+  for (const p of PLACES) {
+    if (p.cls !== 'city') continue;
+    if (CAM.zl < (p.minZoom || 0)) continue;
+    const [x, y] = P(...p.at);
+    if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
+    const half = cityIconHalf(p);
+    FRAME_BOXES.push({ x: x - half, y: y - 62 * cityIconScale(), w: half * 2, h: 86 * cityIconScale() });
+    drawCityIcon(p, x, y);
+  }
+}
 function drawAtlasTerrain() {
   if (!S.atlas) return;
   ctx.save();
@@ -368,7 +417,8 @@ function drawAtlasLandmarks() {
     ctx.save();
     ctx.translate(...at); ctx.rotate(tilt);
     const label = [...range.name].join(' ');
-    text(label, 0, -10 * K, { size: 31, color: '#6D6150', halo: 'rgba(236,226,201,.93)', align: 'center' });
+    const labelWidth = text(label, 0, -10 * K, { size: 31, color: '#6D6150', halo: 'rgba(236,226,201,.93)', align: 'center' });
+    FRAME_BOXES.push({ x: at[0] - labelWidth / 2 - 8 * K, y: at[1] - 42 * K, w: labelWidth + 16 * K, h: 52 * K });
     ctx.restore();
   }
   for (const gate of S.atlas.gates) {
@@ -392,6 +442,7 @@ function drawAtlasLandmarks() {
     }
     if (x < -40 * K || x > W + 40 * K || y < atlasY(242) * K || y > 1380 * K) continue;
     drawGateTower(x, y, size, gate.form);
+    FRAME_BOXES.push({ x: x - 42 * size, y: y - 54 * size, w: 84 * size, h: 82 * size });
   }
   ctx.restore();
 }
@@ -452,9 +503,12 @@ function drawRegionalLabels(t) {
 function drawAtlasPlaces(t) {
   const openingEnd = S.regionalOpening?.end;
   if (openingEnd && t < openingEnd - 1) return;
-  const layout = [];
+  const layout = FRAME_BOXES.map((box) => [box.x, box.y, box.x + box.w, box.y + box.h]);
   const close = (S.elements || []).find((e) => e.type === 'engagement' && t >= e.t0 && t < e.t1);
-  for (const p of PLACES) {
+  const gateByName = new Map((S.atlas?.gates || []).map((gate) => [gate.name, gate]));
+  const rank = { city: 0, pass: 1, tactical: 2, town: 3, ferry: 4, river: 5 };
+  const ordered = [...PLACES].sort((a, b) => (rank[a.cls] ?? 6) - (rank[b.cls] ?? 6));
+  for (const p of ordered) {
     if (CAM.zl < (p.minZoom || 0)) continue;
     if (t < (S.regionalOpening?.end ?? 0) && S.regionalOpening.labels.includes(p.name)) continue;
     const [x, y] = P(...p.at);
@@ -465,12 +519,32 @@ function drawAtlasPlaces(t) {
       ctx.font = '700 ' + Math.round((value === p.name ? size : 16) * K) + 'px ' + FONT;
       return ctx.measureText(value).width;
     }));
-    const left = x + width + 84 * K > W;
-    const dx = (left ? -1 : 1) * 16 * K;
-    const bottom = y + (p.note ? 40 : 19) * K;
-    const box = [left ? x + dx - width : x, y - 19 * K, left ? x : x + dx + width, bottom];
-    if (layout.some((placed) => !(box[2] < placed[0] || box[0] > placed[2] || box[3] < placed[1] || box[1] > placed[3]))) continue;
+    const gate = gateByName.get(p.name);
+    const iconHalf = p.cls === 'city' ? cityIconHalf(p) : gate ? 42 * K * (0.72 + 1.04 * E(CAM.zl, 10, 12.7)) : 0;
+    const pad = 16 * K + (iconHalf ? iconHalf + 8 * K : 0);
+    const water = p.cls === 'river';
+    const preferredSide = water ? 0 : (x + pad + width + 84 * K > W ? -1 : 1);
+    const sides = water ? [0] : [preferredSide, -preferredSide];
+    let chosen = null;
+    for (const dyPx of [0, -24, 24, -44, 44]) {
+      for (const side of sides) {
+        const labelY = y + dyPx * K;
+        const dx = side * pad;
+        const bottom = labelY + (p.note ? 40 : 19) * K;
+        const box = water
+          ? [x - width / 2, labelY - 19 * K, x + width / 2, bottom]
+          : [side > 0 ? x + dx : x + dx - width, labelY - 19 * K, side > 0 ? x + dx + width : x + dx, bottom];
+        if (box[0] < 16 * K || box[2] > W - 16 * K || box[1] < atlasY(245) * K || box[3] > H - 485 * K) continue;
+        if (layout.some((placed) => !(box[2] < placed[0] || box[0] > placed[2] || box[3] < placed[1] || box[1] > placed[3]))) continue;
+        chosen = { box, dx, side, labelY };
+        break;
+      }
+      if (chosen) break;
+    }
+    if (!chosen) continue;
+    const { box, dx, side, labelY } = chosen;
     layout.push(box);
+    FRAME_BOXES.push({ x: box[0] - 6 * K, y: box[1] - 6 * K, w: box[2] - box[0] + 12 * K, h: box[3] - box[1] + 12 * K });
     const color = p.color || ATLAS.ink;
     ctx.save();
     if (openingEnd) ctx.globalAlpha = E(t, openingEnd - 1, openingEnd);
@@ -478,7 +552,7 @@ function drawAtlasPlaces(t) {
       const [ex, ey] = P(...close.at);
       if (Math.hypot(ex - x, ey - y) < 110 * K) ctx.globalAlpha *= 0.57;
     }
-    if (PL[p.cls]?.r !== 0) {
+    if (p.cls !== 'city' && PL[p.cls]?.r !== 0) {
       ctx.fillStyle = '#FAEED1';
       ctx.strokeStyle = color;
       ctx.lineWidth = (prominent ? 2.7 : 1.7) * K;
@@ -493,9 +567,9 @@ function drawAtlasPlaces(t) {
       ctx.fill();
       ctx.stroke();
     }
-    const align = left ? 'right' : 'left';
-    text(p.name, x + dx, y, { size, color, align, haloW: 6 });
-    if (p.note) text(p.note, x + dx, y + size * 0.84 * K, { size: 16, align, color: '#62574A', haloW: 4 });
+    const align = water ? 'center' : side > 0 ? 'left' : 'right';
+    text(p.name, water ? x : x + dx, labelY, { size, color, align, haloW: 6 });
+    if (p.note) text(p.note, water ? x : x + dx, labelY + size * 0.84 * K, { size: 16, align, color: '#62574A', haloW: 4 });
     ctx.restore();
   }
 }
@@ -753,10 +827,18 @@ function drawExplosion(e, t) {
   }
 }
 function atlasCardBox(x, y, w, h, protectedBoxes) {
-  const options = [
-    [x + 46 * K, y - h - 46 * K], [x - w - 46 * K, y - h - 46 * K],
-    [x + 46 * K, y + 46 * K], [x - w - 46 * K, y + 46 * K],
-  ];
+  const options = [];
+  for (const gapPx of [48, 96, 150, 218]) {
+    const gap = gapPx * K;
+    options.push([x + gap, y - h - gap]);
+    options.push([x - w - gap, y - h - gap]);
+    options.push([x + gap, y + gap]);
+    options.push([x - w - gap, y + gap]);
+    options.push([x - w / 2, y - h - gap]);
+    options.push([x - w / 2, y + gap]);
+    options.push([x + gap, y - h / 2]);
+    options.push([x - w - gap, y - h / 2]);
+  }
   let best, least = Infinity;
   for (const [left, top] of options) {
     const bx = clamp(left, 54 * K, W - w - 54 * K);
@@ -767,7 +849,7 @@ function atlasCardBox(x, y, w, h, protectedBoxes) {
       const height = Math.max(0, Math.min(by + h, box.y + box.h + 12 * K) - Math.max(by, box.y - 12 * K));
       collision += width * height;
     }
-    if (collision < least) {
+    if (collision < least - 1e-6) {
       best = { x: bx, y: by, w, h };
       least = collision;
     }
@@ -1619,9 +1701,23 @@ function drawElements(t) {
   for (const e of el) if (e.type === 'airSupport') drawAtlasAirSupport(e, t);
   for (const e of S.explosions || []) drawExplosion(e, t);
   for (const e of el) if (e.type === 'unit') drawUnit(e, t);
-  const protectedBoxes = [];
+  const protectedBoxes = cinematic() ? FRAME_BOXES.map((box) => ({ ...box })) : [];
   if (cinematic()) {
     for (const e of el) {
+      if (e.type === 'arrow' && t > e.t0 && (!e.t2 || t < e.t2 + 0.5)) {
+        const u = easeIO(E(t, e.t0, e.t1 ?? e.t0 + 2));
+        const { pts } = pixelPathAt(smoothArrowPixels(e.path), u);
+        for (let i = 1; i < pts.length; i++) {
+          const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
+          const pad = 7 * K;
+          protectedBoxes.push({
+            x: Math.min(x1, x2) - pad,
+            y: Math.min(y1, y2) - pad,
+            w: Math.abs(x2 - x1) + pad * 2,
+            h: Math.abs(y2 - y1) + pad * 2,
+          });
+        }
+      }
       if (e.type !== 'unit' || t <= e.t0 || t >= (e.t1 ?? Infinity)) continue;
       const box = atlasUnitBox(e, ...P(...unitPos(e, t)));
       if (e.sub) box.h += 28 * K;
@@ -1721,7 +1817,6 @@ function drawAtlasFooter() {
   ctx.lineTo(84 * K, (cy + 10) * K);
   ctx.stroke();
   atlasText('北', 96, cy + 1, 19, 38, { color: ATLAS.light });
-  if (REGIONAL_WATER) atlasText(REGIONAL_WATER.attribution, 540, cy + 2, 16, 650, { align: 'center' });
 
   const metersPerPixel = (40075017 / CAM.s) * Math.cos(CAM.lat * Math.PI / 180);
   const target = metersPerPixel * 155 * K;
@@ -1967,12 +2062,20 @@ window.renderFrame = (t) => {
   VB = [a[0], b[1], b[0], a[1]];
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  FRAME_BOXES = [];
   drawPaper(); drawHillshade(); drawContours();
   if (cinematic()) drawGraticule();
   drawRegionalWater(); drawRivers(); drawRoads(); drawGround(t);
   const controlLabels = cinematic() ? drawAtlasControlZones(t) : [];
-  if (cinematic()) { drawAtlasTerrain(); drawAtlasLandmarks(); drawAtlasPlaces(t); }
-  else drawPlaces();
+  if (cinematic()) {
+    for (const label of controlLabels) {
+      if (label.fade > 0.02) FRAME_BOXES.push({ x: label.x - label.width / 2, y: label.y - 20 * K, w: label.width, h: 40 * K });
+    }
+    drawAtlasTerrain();
+    drawAtlasLandmarks();
+    drawAtlasCities(t);
+    drawAtlasPlaces(t);
+  } else drawPlaces();
   drawRegionalLabels(t);
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
