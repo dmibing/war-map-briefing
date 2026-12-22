@@ -104,6 +104,7 @@
 |---|---|---|
 | arrow | `faction`, `path`, `t0`, `t1`, `t2?`, `width?`, `style?` | 沿 path 从 t0 生长到 t1；`t2` 开始淡出；`style: "dashed"` 是虚线 |
 | unit | `faction`, `label`, `sub?`, `at` 或 `move`, `t0`, `t1?`, `size?` | 番号方块。`move: { t0, t1, path }` 让它沿 path 移动 |
+| flag | `faction`, `at`, `t0`, `t1` | 兵力到达/驻扎位置旗标；剧情编译器会按箭头终点自动生成，一般不用手写 |
 | card | `faction`, `at`, `title`, `lines`, `t0`, `t1?` | 深色信息卡，画在锚点上方，用引线连到锚点 |
 | pulse | `at`, `t0`, `t1?`, `color?` | 原地扩散的圆环，用来提示位置 |
 | riverGlow | `name`, `t0`, `t1?`, `width?`, `color?` | 高亮 geo.json 里的某条河流 |

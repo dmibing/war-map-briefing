@@ -607,6 +607,35 @@ export function buildScene(episode, story) {
       }
     }
   }
+  const movingArrows = elements.filter((element) => element.type === 'arrow' && element.arrowhead).sort((a, b) => a.t0 - b.t0);
+  const arrivals = [];
+  for (const arrow of movingArrows) {
+    const at = arrow.path[arrow.path.length - 1];
+    const next = movingArrows.find((other) => other.faction === arrow.faction && other.t0 > arrow.t1 &&
+      Math.hypot(other.path[0][0] - at[0], other.path[0][1] - at[1]) <= 0.002);
+    const t0 = round(arrow.t1 + 0.12);
+    const t1 = round(next ? next.t0 - 0.05 : contentEnd - 0.15);
+    if (t1 > t0) arrivals.push({ faction: arrow.faction, at, t0, t1 });
+  }
+  const flagGroups = new Map();
+  for (const arrival of arrivals) {
+    const key = arrival.faction + '|' + arrival.at.map((value) => value.toFixed(3)).join(',');
+    const list = flagGroups.get(key) ?? [];
+    list.push(arrival);
+    flagGroups.set(key, list);
+  }
+  for (const list of flagGroups.values()) {
+    list.sort((a, b) => a.t0 - b.t0);
+    let current = null;
+    for (const item of list) {
+      if (current && item.t0 <= current.t1 + 0.12) current.t1 = Math.max(current.t1, item.t1);
+      else {
+        if (current) elements.push({ type: 'flag', ...current });
+        current = { ...item };
+      }
+    }
+    if (current) elements.push({ type: 'flag', ...current });
+  }
 
   if (scope === 'campaign' && !['advance', 'battle', 'turning'].every((kind) => timestamp.some((chapter) => chapter.kind === kind))) {
     throw new Error('完整战役必须包含推进、交战和转折章节');

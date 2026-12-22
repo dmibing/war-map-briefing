@@ -141,7 +141,7 @@ const TYPES = {
   engagement: ['at', 't0', 't1'],
   airSupport: ['at', 't0', 't1', 'faction', 'variant'],
   controlZone: ['path', 't0', 't1', 'faction', 'name'],
-  arrow: ['path', 't0'], unit: ['label', 't0'], card: ['at', 'title', 'lines', 't0'], pulse: ['at', 't0'], riverGlow: ['name', 't0'], mark: ['at', 'text', 't0'],
+  arrow: ['path', 't0'], unit: ['label', 't0'], flag: ['at', 't0', 't1', 'faction'], card: ['at', 'title', 'lines', 't0'], pulse: ['at', 't0'], riverGlow: ['name', 't0'], mark: ['at', 'text', 't0'],
   squad: ['faction', 'at', 't0'], trench: ['faction', 'path', 't0'], artillery: ['faction', 'at', 't0'], bridge: ['from', 'to', 't0'], wall: ['owner', 'at', 't0'], smoke: ['at', 't0'],
 };
 const FACTION_REQUIRED = ['squad', 'trench', 'artillery'];

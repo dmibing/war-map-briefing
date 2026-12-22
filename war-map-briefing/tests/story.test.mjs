@@ -254,6 +254,14 @@ test('campaign openings require deployment markers for both sides', () => {
   assert.throws(() => buildScene(episode, oneSide), /unit 兵力部署/);
 });
 
+test('arrow arrivals leave persistent position flags', () => {
+  const scene = buildScene(episode, story);
+  const flags = scene.elements.filter((element) => element.type === 'flag');
+  assert.ok(flags.length > 0);
+  assert.ok(flags.every((flag) => flag.t1 > flag.t0));
+  assert.ok(Math.max(...flags.map((flag) => flag.t1 - flag.t0)) > 5);
+});
+
 test('force strength appears in the header legend', () => {
   const scene = buildScene(episode, { ...story, strength: { red: '约3.5万人', blue: '约40万人' } });
   assert.equal(scene.legend.items[0].strength, '约3.5万人');

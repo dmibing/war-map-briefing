@@ -395,6 +395,42 @@ function drawCityIcon(p, x, y) {
   drawCityCluster(x, y, scale);
   ctx.restore();
 }
+function atlasFlagBox(x, y) {
+  return { x: x - 8 * K, y: y - 48 * K, w: 41 * K, h: 54 * K };
+}
+function drawFlag(f, t) {
+  if (t < f.t0 || t > (f.t1 ?? Infinity)) return;
+  const [x, y] = P(...f.at);
+  const alpha = easeOut(E(t, f.t0, f.t0 + 0.28)) * (f.t1 ? 1 - E(t, f.t1 - 0.25, f.t1) : 1);
+  if (alpha <= 0.01) return;
+  const color = factionColor(f.faction);
+  const wave = Math.sin((t - f.t0) * 2.8 + f.at[0] * 8) * 1.1 * K;
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.fillStyle = 'rgba(52,42,24,0.18)';
+  ctx.beginPath(); ctx.ellipse(x, y + 2 * K, 9 * K, 3.6 * K, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#47382B'; ctx.lineWidth = 2.7 * K; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, y + 1 * K); ctx.lineTo(x, y - 36 * K); ctx.stroke();
+  const cloth = () => {
+    ctx.moveTo(x + 1.5 * K, y - 36 * K);
+    ctx.lineTo(x + 30 * K, y - 33.5 * K + wave);
+    ctx.lineTo(x + 25 * K, y - 23.5 * K + wave * 0.55);
+    ctx.lineTo(x + 30 * K, y - 13.5 * K + wave * 0.3);
+    ctx.lineTo(x + 1.5 * K, y - 11 * K);
+    ctx.closePath();
+  };
+  ctx.fillStyle = 'rgba(255,248,224,0.94)';
+  ctx.beginPath(); cloth(); ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath(); cloth(); ctx.fill();
+  ctx.strokeStyle = 'rgba(50,38,28,0.85)'; ctx.lineWidth = 1.35 * K;
+  ctx.beginPath(); cloth(); ctx.stroke();
+  ctx.fillStyle = '#47382B';
+  ctx.beginPath(); ctx.arc(x, y - 36.5 * K, 2.1 * K, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#FAEED1'; ctx.strokeStyle = color; ctx.lineWidth = 1.9 * K;
+  ctx.beginPath(); ctx.arc(x, y, 4.2 * K, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
 function drawAtlasCities() {
   for (const p of PLACES) {
     if (p.cls !== 'city') continue;
@@ -1746,6 +1782,7 @@ function drawElements(t) {
   for (const e of el) if (e.type === 'airSupport') drawAtlasAirSupport(e, t);
   for (const e of S.explosions || []) drawExplosion(e, t);
   for (const e of el) if (e.type === 'unit') drawUnit(e, t);
+  for (const e of el) if (e.type === 'flag') drawFlag(e, t);
   const protectedBoxes = cinematic() ? FRAME_BOXES.map((box) => ({ ...box })) : [];
   if (cinematic()) {
     for (const e of el) {
@@ -2119,6 +2156,11 @@ window.renderFrame = (t) => {
     drawAtlasTerrain();
     drawAtlasLandmarks();
     drawAtlasCities(t);
+    for (const flag of S.elements || []) {
+      if (flag.type !== 'flag' || t < flag.t0 - 0.3 || t > (flag.t1 ?? Infinity) + 0.3) continue;
+      const [fx, fy] = P(...flag.at);
+      FRAME_BOXES.push(atlasFlagBox(fx, fy));
+    }
     drawAtlasPlaces(t);
   } else drawPlaces();
   drawRegionalLabels(t);
