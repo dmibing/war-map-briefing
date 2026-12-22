@@ -21,7 +21,7 @@ const ATLAS = {
   accent: '#EFC080', secondary: '#D5C6A9', red: '#A83A36', blue: '#275B78',
 };
 
-let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null;
+let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null, REGIONAL_WATER = null;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const E = (t, a, b) => clamp((t - a) / ((b - a) || 1e-9), 0, 1);
@@ -30,7 +30,7 @@ const easeOut = (x) => 1 - Math.pow(1 - x, 3);
 const EZ = { io: easeIO, linear: (x) => x, out: easeOut, in: (x) => x * x * x };
 const cinematic = () => S.presentation === 'cinematic';
 const atlasY = (y) => y + (S.hudTopInset ?? 0);
-const factionColor = (faction) => cinematic() ? ATLAS[faction] || ATLAS.dark : (FAC[faction] || FAC.dark).color;
+const factionColor = (faction) => S.factionColors?.[faction] ?? (cinematic() ? ATLAS[faction] || ATLAS.dark : (FAC[faction] || FAC.dark).color);
 const mulberry32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const esc = (s) => s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
 
@@ -147,6 +147,30 @@ function drawContours() {
     }
   }
 }
+function buildWaterPath(lines, close) {
+  const p = new Path2D();
+  for (const coords of lines) {
+    p.moveTo(coords[0], coords[1]);
+    for (let i = 2; i < coords.length; i += 2) p.lineTo(coords[i], coords[i + 1]);
+    if (close) p.closePath();
+  }
+  return p;
+}
+
+function drawRegionalWater() {
+  if (!REGIONAL_WATER) return;
+  ctx.save();
+  ctx.setTransform(CAM.s, 0, 0, CAM.s, W / 2 - CAM.cx, H / 2 - CAM.cy);
+  ctx.strokeStyle = '#729EAE';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = (CAM.zl < 10 ? 3.6 : 2.2) * K / CAM.s;
+  ctx.stroke(REGIONAL_WATER.rivers);
+  ctx.fillStyle = '#ACCBD5';
+  ctx.fill(REGIONAL_WATER.water);
+  ctx.restore();
+}
+
 function drawRivers() {
   for (const r of GEO.rivers) {
     const lines = r.lines.map((L) => ({ c: L }));
@@ -172,6 +196,7 @@ function atlasPath(points) {
 }
 
 function drawAtlasControlZones(t) {
+  const labels = [];
   for (const zone of S.elements || []) {
     if (zone.type !== 'controlZone' || t < zone.t0 || t >= zone.t1) continue;
     const points = zone.path.map((p) => P(...p));
@@ -183,29 +208,61 @@ function drawAtlasControlZones(t) {
     const fade = easeOut(E(t, zone.t0, zone.t0 + 0.67)) * (1 - E(t, zone.t1 - 0.25, zone.t1));
     ctx.save();
     atlasPath(points); ctx.closePath();
-    ctx.globalAlpha = fade * 0.205;
-    ctx.fillStyle = color; ctx.fill();
-    ctx.globalAlpha = fade * 0.57;
-    ctx.strokeStyle = color; ctx.lineWidth = 2.4 * K;
-    ctx.setLineDash([8 * K, 5 * K]); ctx.stroke(); ctx.setLineDash([]);
+    const occupied = zone.status === 'occupied';
+    ctx.globalAlpha = fade * (occupied ? 0.12 : 0.10);
+    ctx.fillStyle = color;
+    ctx.fill();
     ctx.save();
     ctx.clip();
-    ctx.strokeStyle = color; ctx.lineWidth = 1.1 * K;
-    ctx.globalAlpha = fade * 0.12;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (occupied ? 2 : 1.5) * K;
+    ctx.globalAlpha = fade * (occupied ? 0.48 : 0.31);
     ctx.beginPath();
-    const spacing = 15 * K;
+    const spacing = (occupied ? 12 : 16) * K;
     const height = bottom - top;
     for (let x = Math.floor((left - height) / spacing) * spacing; x <= right + height; x += spacing) {
-      ctx.moveTo(x, bottom); ctx.lineTo(x + height, top);
+      ctx.moveTo(x, top);
+      ctx.lineTo(x + height, bottom);
     }
     ctx.stroke();
     ctx.restore();
-    const labelX = (left + right) / 2;
-    const labelY = Math.max(atlasY(257) * K, top + Math.min(22 * K, (bottom - top) * 0.32));
-    if (labelX > 105 * K && labelX < W - 105 * K && labelY < Math.min(bottom - 12 * K, 1310 * K)) {
-      ctx.globalAlpha = fade;
-      text(zone.name, labelX, labelY, { size: 23, color, align: 'center', halo: '#F3EAD2', haloW: 5 });
+
+    atlasPath(points); ctx.closePath();
+    ctx.globalAlpha = fade * 0.88;
+    ctx.setLineDash([10 * K, 6 * K]);
+    ctx.strokeStyle = '#F8F1E2';
+    ctx.lineWidth = 6 * K;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3 * K;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const labelY = Math.max(atlasY(263) * K, top - 13 * K);
+    if (labelY < Math.min(bottom - 10 * K, 1310 * K)) {
+      ctx.font = '700 ' + Math.round(24 * K) + 'px ' + FONT;
+      const width = ctx.measureText(zone.name).width + 26 * K;
+      const gap = 12 * K;
+      const inset = 36 * K;
+      let labelX = clamp((left + right) / 2, width / 2 + inset, W - width / 2 - inset);
+      if (occupied && right + gap + width < W - inset) labelX = right + gap + width / 2;
+      else if (occupied && left - gap - width > inset) labelX = left - gap - width / 2;
+      labels.push({ name: zone.name, x: labelX, y: labelY, width, color, fade });
     }
+    ctx.restore();
+  }
+  return labels;
+}
+
+function drawAtlasControlLabels(labels) {
+  // 区域文字在箭头和战斗特效之后绘制，避免被行动标识盖住。
+  for (const { name, x, y, width, color, fade } of labels) {
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = '#FAF4E8';
+    roundRect(ctx, x - width / 2, y - 20 * K, width, 40 * K, 6 * K);
+    ctx.fill();
+    text(name, x, y, { size: 24, color, align: 'center', halo: null });
     ctx.restore();
   }
 }
@@ -362,11 +419,44 @@ function drawGraticule() {
   ctx.stroke();
   ctx.restore();
 }
+function drawRegionalLabels(t) {
+  const opening = S.regionalOpening;
+  if (!opening || t >= opening.end) return;
+  ctx.save();
+  ctx.globalAlpha = 1 - E(t, opening.end - 1.25, opening.end);
+  for (const name of opening.labels) {
+    const place = PLACES.find((p) => p.name === name);
+    const [x, y] = P(...place.at);
+    if (x < 48 * K || x > W - 48 * K || y < 370 * K || y > H - 500 * K) continue;
+    const isWater = place.cls === 'river';
+    const focus = name === opening.labels[0];
+    const isRight = x > W * 0.77;
+    const dx = isRight ? -18 : 18;
+    if (!isWater) {
+      ctx.beginPath();
+      ctx.arc(x, y, (focus ? 8 : 4) * K, 0, Math.PI * 2);
+      ctx.fillStyle = focus ? '#9D392F' : ATLAS.ink;
+      ctx.fill();
+    }
+    text(name, isWater ? x : x + dx * K, y, {
+      align: isWater ? 'center' : isRight ? 'right' : 'left',
+      size: focus ? 44 : isWater ? 33 : 28,
+      color: focus ? '#9D392F' : isWater ? '#204D60' : ATLAS.ink,
+      halo: isWater ? '#DCEBF0' : '#F6F0E1',
+      haloW: 7,
+    });
+  }
+  ctx.restore();
+}
+
 function drawAtlasPlaces(t) {
+  const openingEnd = S.regionalOpening?.end;
+  if (openingEnd && t < openingEnd - 1) return;
   const layout = [];
   const close = (S.elements || []).find((e) => e.type === 'engagement' && t >= e.t0 && t < e.t1);
   for (const p of PLACES) {
     if (CAM.zl < (p.minZoom || 0)) continue;
+    if (t < (S.regionalOpening?.end ?? 0) && S.regionalOpening.labels.includes(p.name)) continue;
     const [x, y] = P(...p.at);
     if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
     const prominent = ['city', 'pass', 'tactical'].includes(p.cls);
@@ -383,9 +473,10 @@ function drawAtlasPlaces(t) {
     layout.push(box);
     const color = p.color || ATLAS.ink;
     ctx.save();
+    if (openingEnd) ctx.globalAlpha = E(t, openingEnd - 1, openingEnd);
     if (close) {
       const [ex, ey] = P(...close.at);
-      if (Math.hypot(ex - x, ey - y) < 110 * K) ctx.globalAlpha = 0.57;
+      if (Math.hypot(ex - x, ey - y) < 110 * K) ctx.globalAlpha *= 0.57;
     }
     if (PL[p.cls]?.r !== 0) {
       ctx.fillStyle = '#FAEED1';
@@ -1351,9 +1442,11 @@ function atlasText(value, x, y, size, maxWidth, options = {}) {
 function drawAtlasHeader(t, chapter) {
   const bottom = atlasY(246);
   const header = ctx.createLinearGradient(0, 0, 0, bottom * K);
-  header.addColorStop(0, '#EDE1CC');
-  header.addColorStop(atlasY(75) / bottom, '#F5ECD9');
-  header.addColorStop(atlasY(212) / bottom, 'rgba(245,236,217,0.96)');
+  const end = S.regionalOpening?.end ?? 0;
+  const fade = 1 - E(t, end - 1.2, end);
+  header.addColorStop(0, 'rgba(237,225,204,' + (1 - fade * 0.24) + ')');
+  header.addColorStop(atlasY(75) / bottom, 'rgba(245,236,217,' + (1 - fade * 0.18) + ')');
+  header.addColorStop(atlasY(212) / bottom, 'rgba(245,236,217,' + (0.96 - fade * 0.74) + ')');
   header.addColorStop(1, 'rgba(245,236,217,0)');
   ctx.fillStyle = header;
   ctx.fillRect(0, 0, W, bottom * K);
@@ -1412,7 +1505,7 @@ function drawAtlasCaption(c, t) {
   c.lines.forEach((line, i) => richLine(line, c.hl || [], W / 2, y + i * lineStep, fontSize, true));
   ctx.restore();
 }
-function drawAtlasFooter(t) {
+function drawAtlasFooter() {
   const footer = ctx.createLinearGradient(0, H - 185 * K, 0, H);
   footer.addColorStop(0, 'rgba(32,38,33,0)');
   footer.addColorStop(0.73, 'rgba(32,38,33,0.97)');
@@ -1427,6 +1520,7 @@ function drawAtlasFooter(t) {
   ctx.lineTo(84 * K, (cy + 10) * K);
   ctx.stroke();
   atlasText('北', 96, cy + 1, 19, 38, { color: ATLAS.light });
+  if (REGIONAL_WATER) atlasText(REGIONAL_WATER.attribution, 540, cy + 2, 16, 650, { align: 'center' });
 
   const metersPerPixel = (40075017 / CAM.s) * Math.cos(CAM.lat * Math.PI / 180);
   const target = metersPerPixel * 155 * K;
@@ -1438,18 +1532,47 @@ function drawAtlasFooter(t) {
   ctx.beginPath(); ctx.moveTo(fx - width, fy - 6 * K); ctx.lineTo(fx - width, fy);
   ctx.lineTo(fx, fy); ctx.lineTo(fx, fy - 6 * K); ctx.stroke();
   atlasText(meters >= 1000 ? (meters / 1000) + ' km' : meters + ' m', 1020, cy - 13, 17, 124, { align: 'right', color: ATLAS.light });
-
-  const y = H - 41 * K, left = 60 * K, widthPx = W - 120 * K;
-  for (const c of S.timestamp || []) {
-    const start = left + c.t0 / S.duration * widthPx;
-    const end = left + c.t1 / S.duration * widthPx;
-    const width = Math.max(0, end - start - 4 * K);
-    ctx.fillStyle = '#777363'; ctx.fillRect(start, y, width, 3.5 * K);
-    ctx.fillStyle = ATLAS.accent; ctx.fillRect(start, y, width * E(t, c.t0, c.t1), 3.5 * K);
-  }
 }
+function drawLightEnding(e, t) {
+  const statsPhase = t < e.messageAt;
+  const start = statsPhase ? e.t0 : e.messageAt;
+  const cx = W / K / 2;
+  const top = 660;
+  const ink = '#252B27';
+  const secondary = '#4D554E';
+
+  ctx.save();
+  ctx.globalAlpha = easeOut(E(t, start, start + 0.55));
+  ctx.shadowColor = 'rgba(37,43,39,0.16)';
+  ctx.shadowBlur = 22 * K;
+  ctx.shadowOffsetY = 8 * K;
+  ctx.fillStyle = '#FFFFFF';
+  roundRect(ctx, 76 * K, top * K, (W - 152 * K), (statsPhase ? 490 : 360) * K, 14 * K);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+
+  if (statsPhase) {
+    atlasText('双方军队伤亡', cx, top + 88, 58, 810, { align: 'center', color: ink });
+    for (const [i, item] of e.stats.entries()) {
+      const baseline = top + 204 + i * 94;
+      atlasText(item.label, 160, baseline, 38, 340, { color: secondary });
+      atlasText(item.value, 920, baseline, 55, 385, { align: 'right', color: ink });
+    }
+    atlasText(e.statsNote, cx, top + 403, 26, 806, { align: 'center', color: secondary });
+  } else {
+    atlasText(e.line, cx, top + 92, 64, 810, { align: 'center', color: ink });
+    if (e.context) atlasText(e.context, cx, top + 192, 38, 810, { align: 'center', color: secondary });
+    if (e.sub) atlasText(e.sub, cx, top + (e.context ? 260 : 192), 36, 810, { align: 'center', color: secondary });
+  }
+  ctx.restore();
+}
+
 function drawAtlasEnd(e, t) {
   if (!e || t < e.t0) return;
+  if (e.messageAt !== undefined) {
+    drawLightEnding(e, t);
+    return;
+  }
   const opacity = easeOut(E(t, e.t0, e.t0 + 0.76));
   ctx.save();
   ctx.globalAlpha = opacity;
@@ -1458,7 +1581,8 @@ function drawAtlasEnd(e, t) {
   ctx.fillStyle = ATLAS.accent;
   ctx.fillRect(cx * K - 48 * K, (y - 83) * K, 96 * K, 2 * K);
   atlasText(e.line || S.title, cx, y, Math.min(88, e.lineSize || 76), 878, { align: 'center' });
-  if (e.sub) atlasText(e.sub, cx, y + 84, 30, 860, { align: 'center', color: ATLAS.secondary });
+  if (e.context) atlasText(e.context, cx, y + 118, 42, 860, { align: 'center', color: ATLAS.secondary });
+  if (e.sub) atlasText(e.sub, cx, y + (e.context ? 205 : 84), e.context ? 35 : 30, 890, { align: 'center', color: ATLAS.secondary });
   for (const [i, item] of (e.stats || []).entries()) {
     const baseline = y + 168 + i * 54;
     atlasText(item.label, 158, baseline, 25, 327, { color: ATLAS.secondary });
@@ -1469,7 +1593,7 @@ function drawAtlasEnd(e, t) {
 function drawAtlasHUD(t) {
   const chapter = (S.timestamp || []).find((c) => t >= c.t0 && t < c.t1);
   drawAtlasHeader(t, chapter);
-  drawAtlasFooter(t);
+  drawAtlasFooter();
   const ending = S.end && t >= S.end.t0;
   const caption = (S.captions || []).find((c) => t >= c.t0 && t < c.t1);
   if (ending) drawAtlasEnd(S.end, t);
@@ -1577,12 +1701,15 @@ window.renderFrame = (t) => {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   drawPaper(); drawHillshade(); drawContours();
   if (cinematic()) drawGraticule();
-  drawRivers(); drawRoads(); drawGround(t);
-  if (cinematic()) { drawAtlasControlZones(t); drawAtlasTerrain(); drawAtlasLandmarks(); drawAtlasPlaces(t); }
+  drawRegionalWater(); drawRivers(); drawRoads(); drawGround(t);
+  const controlLabels = cinematic() ? drawAtlasControlZones(t) : [];
+  if (cinematic()) { drawAtlasTerrain(); drawAtlasLandmarks(); drawAtlasPlaces(t); }
   else drawPlaces();
+  drawRegionalLabels(t);
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
-  if ((cinematic() || S.presentation === 'briefing') && S.end && t >= S.end.t0) {
+  drawAtlasControlLabels(controlLabels);
+  if ((cinematic() || S.presentation === 'briefing') && S.end && S.end.messageAt === undefined && t >= S.end.t0) {
     const dim = (cinematic() ? 0.86 : (S.end.dim ?? 0.74)) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
     ctx.fillStyle = cinematic() ? 'rgba(32,38,33,' + dim + ')' : 'rgba(10,12,16,' + dim + ')';
     ctx.fillRect(0, 0, W, H);
@@ -1646,6 +1773,17 @@ window.encoderFinish = async () => { await ENC.enc.flush(); ENC.enc.close(); ret
   S = await (await fetch(sceneUrl)).json();
   const geoUrl = new URL(S.geo, new URL(sceneUrl, location.href));
   GEO = await (await fetch(geoUrl)).json();
+  if (S.regionalOpening) {
+    const source = S.regionalOpening.water;
+    const url = source === 'lower-yangtze' ? new URL('maps/lower-yangtze-water.json', location.href) : new URL(source, new URL(sceneUrl, location.href));
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('区域底图加载失败：' + url);
+    const data = await response.json();
+    if (!data.water?.length || !Array.isArray(data.rivers)) throw new Error('区域底图缺少有效水域轮廓');
+    const attribution = source === 'lower-yangtze' ? 'OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors' : data.attribution;
+    if (typeof attribution !== 'string' || !attribution.trim()) throw new Error('区域底图缺少数据署名');
+    REGIONAL_WATER = { water: buildWaterPath(data.water, true), rivers: buildWaterPath(data.rivers, false), attribution };
+  }
   AREAS = await Promise.all(GEO.areas.map(async (a) => {
     const img = new Image(); img.src = new URL(a.hillshade, geoUrl).href; await img.decode();
     const maxStep = Math.max(...a.contours.map((c) => c.step));

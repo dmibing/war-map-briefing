@@ -229,7 +229,9 @@ if (GEO && Array.isArray(GEO.places) && GEO.places.length && cam.length >= 2) {
   const PL = { city: [30, 5], town: [24, 4], ferry: [24, 4], pass: [24, 4], tactical: [26, 5], river: [26, 0] };
   const lg = S.legend;
   const tEnd = S.end ? Math.min(duration, S.end.t0) : duration;
-  const stat = new Map(GEO.places.map((p) => [p.name, { ok: false, why: {} }]));
+  const openingLabels = new Set(S.regionalOpening?.labels);
+  // 区域开场标签由编译器按专用版式检查，不受战术地名的缩放阈值约束。
+  const stat = new Map(GEO.places.map((p) => [p.name, { ok: openingLabels.has(p.name), why: {} }]));
   for (let t = 0; t <= tEnd; t += 0.25) {
     const c = camState(t);
     if (!c) continue;
@@ -289,7 +291,7 @@ if (briefing) {
     if (typeof c.chapter !== 'string' || !c.chapter.trim() || textW(c.chapter, 24) > W * 0.5) err(label + ' 需提供简短的 chapter 文案');
     if (typeof c.text !== 'string' || !c.text.trim()) err(label + ' 需提供日期 text');
     if (c.previewAt !== undefined && !(num(c.previewAt) && c.previewAt >= c.t0 && c.previewAt < c.t1)) err(label + ' 的 previewAt 必须落在章节内');
-    if (c.t1 - c.t0 > 18) warn(label + ' 超过 18 秒，可把不同的地图变化拆成多个章节');
+    if (Math.min(c.t1, S.end?.t0 ?? duration) - c.t0 > 18) warn(label + ' 超过 18 秒，可把不同的地图变化拆成多个章节');
   }
   for (const c of caps) {
     if (c.t1 - c.t0 > 6) warn('字幕「' + c.lines?.[0] + '」停留超过 6 秒，检查这个时段的地图是否仍有信息变化');

@@ -43,5 +43,5 @@ window.contactSheet = async (url, times, opt = {}) => {
     }
     picked.push(+t.toFixed(3));
   }
-  return { dataUrl: c.toDataURL('image/jpeg', opt.quality || 0.85), width: c.width, height: c.height, tileW: tw, tileH: th, cols, rows, duration: dur, videoWidth: v.videoWidth, videoHeight: v.videoHeight, times: picked };
+  return { dataUrl: (opt.png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', opt.quality || 0.85)), width: c.width, height: c.height, tileW: tw, tileH: th, cols, rows, duration: dur, videoWidth: v.videoWidth, videoHeight: v.videoHeight, times: picked };
 };

@@ -136,3 +136,55 @@ test('campaign control areas are required for both factions and must be polygons
   line.chapters[0].control[0].path = [[113.1, 39.8], [113.2, 39.8], [113.3, 39.8]];
   assert.throws(() => buildScene(episode, line), /轮廓面积/);
 });
+
+test('China theater maps require a full-screen regional camera and separate labels', () => {
+  const regional = structuredClone(episode);
+  regional.mapRegion = 'china';
+  assert.throws(() => buildScene(regional, story), /regionalOpening/);
+  regional.regionalOpening = {
+    center: [113.92, 39.32],
+    zoom: 9.5,
+    labels: ['平型关', '灵丘', '茹越口'],
+    water: 'geo/region.json',
+  };
+  const input = structuredClone(story);
+  for (const chapter of input.chapters) {
+    for (const zone of chapter.control ?? []) zone.status = 'held';
+  }
+  const scene = buildScene(regional, input);
+  assert.deepEqual(scene.camera.slice(0, 3).map((frame) => frame.t), [0, 1.5, 7]);
+  const zone = input.chapters.find((chapter) => chapter.control?.length).control[0];
+  zone.status = 'occupied';
+  assert.throws(() => buildScene(regional, input), /占领态势/);
+  zone.status = 'held';
+  regional.places.find((place) => place.name === '灵丘').at = [113.92315, 39.32105];
+  assert.throws(() => buildScene(regional, input), /重叠/);
+});
+
+test('army identity sets color independently of the faction slot', () => {
+  const input = { ...story, legend: { red: '国民党军', blue: '日军' } };
+  assert.deepEqual(buildScene(episode, input).factionColors, { red: '#215EAA', blue: '#232426' });
+  input.legend.red = '红军';
+  assert.equal(buildScene(episode, input).factionColors.red, '#A52833');
+  input.legend.red = '解放军';
+  assert.equal(buildScene(episode, input).factionColors.red, '#A52833');
+  input.armies = { red: 'japanese' };
+  assert.throws(() => buildScene(episode, input), /冲突/);
+});
+
+test('closing casualty data gets a separate card and requires its source note', () => {
+  const closing = {
+    line: '铭记牺牲，守护和平',
+    context: '向守土者致敬',
+    stats: [{ label: '中方', value: '约一千人' }, { label: '日军', value: '约三百人' }],
+    statsNote: '示例数值，仅用于测试',
+  };
+  const input = { ...story, closing };
+  const scene = buildScene(episode, input);
+  assert.equal(scene.end.t0, 116);
+  assert.equal(scene.end.messageAt, 122);
+  assert.equal(scene.duration, 128);
+  assert.equal(scene.end.context, closing.context);
+  delete closing.statsNote;
+  assert.throws(() => buildScene(episode, input), /来源口径/);
+});

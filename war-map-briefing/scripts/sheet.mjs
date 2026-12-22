@@ -39,6 +39,13 @@ try {
   console.log('成片', video);
   console.log('联系表', out, r.cols + 'x' + r.rows + ' 格', r.width + 'x' + r.height, '单格', r.tileW + 'x' + r.tileH);
   console.log('抽帧时间点', r.times.join(' / ') + ' s');
+  if (args.includes('--opening-stills') && times?.length >= 2) {
+    for (const [i, name] of ['opening-frame.png', 'opening-approach.png'].entries()) {
+      const still = await b.evaluate('window.contactSheet(' + JSON.stringify(url) + ',' +
+        JSON.stringify([times[i]]) + ',' + JSON.stringify({ cols: 1, tileW: r.videoWidth, label: false, png: true }) + ')', true);
+      fs.writeFileSync(path.join(path.dirname(out), name), Buffer.from(still.dataUrl.split(',')[1], 'base64'));
+    }
+  }
   if (b.pageErrors.length) console.log('页面错误：', b.pageErrors.slice(0, 5));
 } catch (e) {
   console.error('抽帧失败：' + (e && e.message || e));
