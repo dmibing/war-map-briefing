@@ -652,6 +652,12 @@ export function buildScene(episode, story) {
     const first = commandCards.find((card) => card.faction === faction);
     if (first) topCommands[faction] = first;
   }
+  const chiefRole = /主要指挥|总指挥|总司令|司令长官|委员长|统帅|主官|总政委|军委主席/;
+  for (const [faction, top] of Object.entries(topCommands)) {
+    const duty = top.lines[1] ?? '';
+    if (/参与|协助/.test(duty)) throw new Error(faction + '方第一张指挥卡不能把最高主官写成「' + duty + '」；主官必须明确为主要指挥、总司令、司令长官、委员长、总指挥等主官身份');
+    if (!chiefRole.test(duty)) throw new Error(faction + '方第一张指挥卡须明确主官身份：role 写主要指挥、总司令、司令长官、委员长、总指挥等，不能只写一般职务');
+  }
   if (atlas) {
     for (const engagement of elements.filter((element) => element.type === 'engagement')) {
       for (const faction of ['red', 'blue']) {

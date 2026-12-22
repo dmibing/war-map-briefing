@@ -234,6 +234,15 @@ test('command cards show only commander name, formation and role', () => {
   assert.throws(() => buildScene(episode, extra), /school/);
 });
 
+test('top commander cards must clearly state main-command status', () => {
+  const subordinate = structuredClone(story);
+  subordinate.chapters[0].command[0].role = '常委，参与军事指挥';
+  assert.throws(() => buildScene(episode, subordinate), /最高主官/);
+  const vague = structuredClone(story);
+  vague.chapters[0].command[0].role = '政治局常委';
+  assert.throws(() => buildScene(episode, vague), /主官身份/);
+});
+
 test('battle results require outcome and both sides of losses', () => {
   const noResult = structuredClone(story);
   delete noResult.chapters.find((chapter) => chapter.engagement).engagement.result;
