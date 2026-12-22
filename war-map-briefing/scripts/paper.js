@@ -343,11 +343,45 @@ function drawCityWall(x, y, scale, p) {
   }
   ctx.restore();
 }
+function drawCityHouse(bx, baseY, w, h, roofColor) {
+  const top = baseY - h;
+  ctx.fillStyle = '#CDB693';
+  ctx.strokeStyle = '#5A4939';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.rect(bx, top, w, h);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = roofColor;
+  ctx.strokeStyle = '#3F3328';
+  ctx.lineWidth = 1.35;
+  ctx.beginPath();
+  ctx.moveTo(bx - 2, top);
+  ctx.lineTo(bx + w / 2, top - Math.max(5, h * 0.52));
+  ctx.lineTo(bx + w + 2, top);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,244,215,0.72)';
+  for (let i = 0; i < 2; i++) ctx.fillRect(bx + w * (0.28 + i * 0.32) - 1.4, top + h * 0.48, 2.8, 3.2);
+  ctx.fillStyle = 'rgba(70,53,40,0.5)';
+  ctx.fillRect(bx + w * 0.42, baseY - 4, 3.2, 4);
+}
+function drawCityCluster(x, y, scale, walled) {
+  ctx.save();
+  ctx.translate(x, y - 1 * scale);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(52,42,24,0.16)';
+  ctx.beginPath(); ctx.ellipse(0, 11, 24, 6, 0, 0, Math.PI * 2); ctx.fill();
+  const houses = walled
+    ? [[-19, 9, 11, 11, '#8A4B39'], [-6, 11, 14, 15, '#7D4538'], [10, 9, 12, 12, '#8A4B39']]
+    : [[-17, 9, 11, 12, '#8A4B39'], [-3, 11, 14, 16, '#7D4538'], [13, 9, 11, 11, '#8A4B39']];
+  for (const [bx, base, w, h, roof] of houses) drawCityHouse(bx, base, w, h, roof);
+  ctx.restore();
+}
 function drawCityIcon(p, x, y) {
   const scale = cityIconScale();
   ctx.save();
   if (p.walled === true) drawCityWall(x, y, scale, p);
-  drawGateTower(x, y, scale * (p.walled === true ? 0.72 : 0.78), 'tower');
+  drawCityCluster(x, y, scale, p.walled === true);
   ctx.restore();
 }
 function drawAtlasCities() {
@@ -357,7 +391,7 @@ function drawAtlasCities() {
     const [x, y] = P(...p.at);
     if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
     const half = cityIconHalf(p);
-    FRAME_BOXES.push({ x: x - half, y: y - 62 * cityIconScale(), w: half * 2, h: 86 * cityIconScale() });
+    FRAME_BOXES.push({ x: x - half, y: y - 42 * cityIconScale(), w: half * 2, h: 60 * cityIconScale() });
     drawCityIcon(p, x, y);
   }
 }

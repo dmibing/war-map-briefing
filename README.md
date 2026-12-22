@@ -11,7 +11,7 @@ node "war-map-briefing\scripts\run.mjs" "<单集目录>" --preview
 node "war-map-briefing\scripts\run.mjs" "<单集目录>"
 ```
 
-`episode.json` 管地理，`story.json` 管历史章节、字幕和地图信息。引擎编译场景、固定编排并检查镜头、路线、番号牌和战斗效果；交战可选 `front`、`column`、`breach`、`assault`、`pincer`、`breakout` 与 `skirmish` / `battle` / `grand` 规模，路线自动平滑成弧线；主要城市可加城楼和 `walled` 城墙标识，卡片会避让地图标签与城防标识，跨章节连续机动用 `route` 串联并检查首尾相接。首章要有双方部署标记，双方最高主官要在交战前用含学校、字号的背景卡介绍，每场交战必须写结果和双方损失并生成战果卡。字幕提到飞机、空袭或空中支援时必须配航空特效；片尾结束语只简洁交代战果。成片在 `out/`，并导出 `cover.png`；画面底部不显示地图数据署名。已有 `scene.json` 的单集也可以直接运行。
+`episode.json` 管地理，`story.json` 管历史章节、字幕和地图信息。引擎编译场景、固定编排并检查镜头、路线、番号牌和战斗效果；交战可选 `front`、`column`、`breach`、`assault`、`pincer`、`breakout` 与 `skirmish` / `battle` / `grand` 规模，路线自动平滑成弧线；主要城市可加城郭屋舍群和 `walled` 城墙标识，卡片会避让地图标签与城防标识，跨章节连续机动用 `route` 串联并检查首尾相接。首章要有双方部署标记，双方最高主官要在交战前用含学校、字号的背景卡介绍，每场交战必须写结果和双方损失并生成战果卡。字幕提到飞机、空袭或空中支援时必须配航空特效；片尾结束语只简洁交代战果。成片在 `out/`，并导出 `cover.png`；画面底部不显示地图数据署名。已有 `scene.json` 的单集也可以直接运行。
 
 ## 依赖与数据
 
