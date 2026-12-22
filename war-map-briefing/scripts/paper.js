@@ -1424,10 +1424,10 @@ function richLine(str, hl, cx, y, size, atlas = false) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   parts.forEach((p, i) => {
     const isHl = re && hl.includes(p);
-    if (!atlas) {
-      ctx.lineWidth = 6 * K; ctx.strokeStyle = 'rgba(250,249,245,0.96)'; ctx.strokeText(p, x, y);
-    }
-    ctx.fillStyle = atlas ? (isHl ? ATLAS.accent : ATLAS.light) : (isHl ? STYLE.hl : STYLE.ink);
+    ctx.lineWidth = (atlas ? 8 : 6) * K;
+    ctx.strokeStyle = 'rgba(250,249,245,0.97)';
+    ctx.strokeText(p, x, y);
+    ctx.fillStyle = isHl ? (atlas ? '#86392E' : STYLE.hl) : STYLE.ink;
     ctx.fillText(p, x, y);
     x += ws[i];
   });
@@ -1483,22 +1483,8 @@ function drawAtlasCaption(c, t) {
   const size = (c.size || 54) * K;
   const lineStep = size * 1.23;
   const y = (S.captionY ?? 1510) * K;
-  const boxTop = y - size * 0.93;
-  const boxHeight = size * 1.85 + (c.lines.length - 1) * lineStep;
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.shadowColor = 'rgba(38,31,20,0.35)';
-  ctx.shadowBlur = 20 * K;
-  ctx.shadowOffsetY = 8 * K;
-  ctx.fillStyle = 'rgba(32,38,33,0.97)';
-  roundRect(ctx, 58 * K, boxTop, W - 116 * K, boxHeight, 9 * K);
-  ctx.fill();
-  ctx.shadowColor = 'transparent';
-  ctx.strokeStyle = 'rgba(240,202,147,0.56)';
-  ctx.lineWidth = 1.2 * K;
-  ctx.stroke();
-  ctx.fillStyle = ATLAS.accent;
-  ctx.fillRect(58 * K, boxTop + 17 * K, 4 * K, boxHeight - 34 * K);
   ctx.font = '900 ' + Math.round(size) + 'px ' + FONT;
   const widest = Math.max(...c.lines.map((line) => ctx.measureText(line).width));
   const fontSize = widest > 0 ? size * Math.min(1, (W - 172 * K) / widest) : size;
