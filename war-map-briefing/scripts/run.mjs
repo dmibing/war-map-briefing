@@ -37,7 +37,9 @@ const times = chapters.flatMap((chapter) => {
   return chapter.overviewAt === undefined ? [previewAt] : [...new Set([previewAt, chapter.overviewAt])].sort((a, b) => a - b);
 });
 if (scene.end?.messageAt !== undefined) times.splice(times.length - 1, 0, scene.end.t0 + 2.5);
-if (scene.regionalOpening) times.unshift(0, (scene.regionalOpening.hold + scene.regionalOpening.end) / 2);
+const bodyStart = scene.cover ? scene.cover.t1 : 0;
+if (scene.regionalOpening) times.unshift(bodyStart, (scene.regionalOpening.hold + scene.regionalOpening.end) / 2);
+if (scene.cover) times.unshift(0, (scene.cover.t0 + scene.cover.t1) / 2);
 if (preview) {
   const sampleTimes = times.length ? times : [0.15, 0.4, 0.65, 0.9].map((fraction) => scene.duration * fraction);
   const frames = sampleTimes.map((time) => Math.min(Math.round(scene.duration * scene.fps) - 1, Math.round(time * scene.fps)));
@@ -49,7 +51,11 @@ if (!args.includes('--skip-verify')) step('成片自检', ['verify.mjs', epDir, 
 if (!args.includes('--skip-sheet')) {
   console.log('\n== 成片抽帧 ==');
   const cols = cinematic && times.length <= 9 ? '3' : '4';
-  const sampling = times.length ? ['--times', times.join(','), '--cols', cols, '--tile', scene.regionalOpening ? '405' : '270', ...(scene.regionalOpening ? ['--opening-stills'] : [])] : [];
+  const sampling = times.length ? [
+    '--times', times.join(','), '--cols', cols, '--tile', scene.regionalOpening ? '405' : '270',
+    ...(scene.regionalOpening ? ['--opening-stills', '--opening-times', [bodyStart, (scene.regionalOpening.hold + scene.regionalOpening.end) / 2].join(',')] : []),
+    ...(scene.cover ? ['--cover-still', String((scene.cover.t0 + scene.cover.t1) / 2)] : []),
+  ] : [];
   const r = spawnSync(process.execPath, [path.join(here, 'sheet.mjs'), epDir, ...sampling], { stdio: 'inherit' });
   if (r.status !== 0) console.error('成片抽帧未通过（退出码 ' + r.status + '）：成片本身不受影响，但终审要看真成片，请单独重跑 sheet.mjs');
 }

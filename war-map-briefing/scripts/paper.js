@@ -536,12 +536,59 @@ function pathAt(path, u) {
   const n = Math.hypot(dir[0], dir[1]) || 1;
   return { pts: out, tip, ang: Math.atan2(dir[1] / n, dir[0] / n) };
 }
+function smoothArrowPixels(path) {
+  const pts = path.map(([lo, la]) => P(lo, la));
+  if (pts.length === 2) {
+    const [a, b] = pts;
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+    const seed = Math.abs(Math.round(path[0][0] * 3.1 + path[0][1] * 1.7 + path[1][0] * 2.3 + path[1][1] * 0.9));
+    const bend = (seed % 2 ? 1 : -1) * Math.min(len * 0.1, 72 * K);
+    const mx = (a[0] + b[0]) / 2 - dy / len * bend;
+    const my = (a[1] + b[1]) / 2 + dx / len * bend;
+    const out = [];
+    for (let i = 0; i <= 18; i++) {
+      const u = i / 18, v = 1 - u;
+      out.push([v * v * a[0] + 2 * v * u * mx + u * u * b[0], v * v * a[1] + 2 * v * u * my + u * u * b[1]]);
+    }
+    return out;
+  }
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    for (let s = 0; s < 10; s++) {
+      const u = s / 10, u2 = u * u, u3 = u2 * u;
+      out.push([
+        0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * u + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * u2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * u3),
+        0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * u + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * u2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * u3),
+      ]);
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+function pixelPathAt(pts, u) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = cum[cum.length - 1] || 1, target = total * clamp(u, 0, 1);
+  const out = [pts[0]];
+  let tip = pts[0], dir = [1, 0];
+  for (let i = 1; i < pts.length; i++) {
+    dir = [pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]];
+    if (cum[i] <= target) { out.push(pts[i]); tip = pts[i]; continue; }
+    const seg = cum[i] - cum[i - 1] || 1, f = (target - cum[i - 1]) / seg;
+    tip = [pts[i - 1][0] + dir[0] * f, pts[i - 1][1] + dir[1] * f];
+    out.push(tip);
+    break;
+  }
+  const n = Math.hypot(dir[0], dir[1]) || 1;
+  return { pts: out, tip, ang: Math.atan2(dir[1] / n, dir[0] / n) };
+}
 function drawArrow(a, t) {
   if (t <= a.t0 || (a.t2 && t >= a.t2 + 0.5)) return;
   const u = easeIO(E(t, a.t0, a.t1 ?? a.t0 + 2));
   const col = factionColor(a.faction);
   const w = (a.width || 9) * K;
-  const { pts, tip, ang } = pathAt(a.path, u);
+  const { pts, tip, ang } = pixelPathAt(smoothArrowPixels(a.path), u);
   const fade = a.t2 ? 1 - E(t, a.t2, a.t2 + 0.5) : 1;
   ctx.save(); ctx.globalAlpha = clamp(fade, 0, 1); ctx.lineJoin = 'round'; ctx.lineCap = a.style === 'dashed' ? 'butt' : 'round';
   const trace = () => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); };
@@ -824,6 +871,15 @@ function shakeAt(t) {
     if (age < 0 || age > 0.7) continue;
     const k = (1 - age / 0.7) * (e.shake ?? 7) * K;
     const r = mulberry32((e.seed || 1) * 977 + Math.floor(t * 30));
+    sx += (r() - 0.5) * 2 * k; sy += (r() - 0.5) * 2 * k;
+  }
+  for (const e of S.elements || []) {
+    if (e.type !== 'engagement') continue;
+    const u = (t - e.t0) / ((e.t1 - e.t0) || 1);
+    if (!(u > 0.2 && u < 0.9)) continue;
+    const power = e.fire === 'barrage' ? 2.1 : e.scale === 'grand' ? 1.8 : e.fire ? 0.9 : 0.55;
+    const k = Math.sin(Math.PI * clamp((u - 0.2) / 0.7, 0, 1)) * power * K;
+    const r = mulberry32(913 + Math.floor(t * 30));
     sx += (r() - 0.5) * 2 * k; sy += (r() - 0.5) * 2 * k;
   }
   return [sx, sy];
@@ -1138,12 +1194,24 @@ function drawAtlasSalvo(e, x, y, angle, t) {
   const seconds = t - e.t0;
   const length = e.t1 - e.t0;
   const direction = e.faction === 'red' ? -1 : 1;
-  const heavy = e.fire === 'artillery';
+  const heavy = e.fire === 'artillery' || e.fire === 'barrage';
+  const barrage = e.fire === 'barrage';
   const pos = (a, b) => [
     x + (Math.cos(angle) * a - Math.sin(angle) * b) * K,
     y + (Math.sin(angle) * a + Math.cos(angle) * b) * K,
   ];
-  const shots = [[0.29, -68, 29], [0.40, -33, -21], [0.52, 24, 20], [0.61, 79, -24]];
+  let shots = [[0.29, -68, 29], [0.40, -33, -21], [0.52, 24, 20], [0.61, 79, -24]];
+  if (barrage) {
+    const rnd = mulberry32(1777);
+    const count = e.scale === 'grand' ? 10 : e.scale === 'skirmish' ? 5 : 7;
+    shots = Array.from({ length: count }, (_, i) => [
+      Math.min(0.95, 0.2 + i * (0.72 / Math.max(1, count - 1)) + (rnd() - 0.5) * 0.015),
+      (rnd() - 0.5) * 320,
+      (rnd() - 0.5) * 150,
+    ]);
+  } else if (e.scale === 'grand') {
+    shots = shots.concat([[0.34, -120, 60], [0.46, 120, -55], [0.66, -20, 90], [0.72, 42, -80]]);
+  }
   if (heavy) {
     const [cx, cy] = pos(195 * direction, 43);
     ctx.save();
@@ -1172,10 +1240,49 @@ function drawAtlasSalvo(e, x, y, angle, t) {
   }
   for (const [i, [fraction, dx, dy]] of shots.entries()) {
     const [px, py] = pos(dx, dy);
-    drawAtlasImpactBurst(px, py, seconds - length * fraction, (heavy ? 1.04 : 0.62) * (i % 2 ? 1 : 0.84), 9409 + i * 121);
+    const power = (barrage ? 1.2 : heavy ? 1.04 : 0.62) * (e.scale === 'grand' ? 1.12 : 1) * (i % 2 ? 1 : 0.84);
+    drawAtlasImpactBurst(px, py, seconds - length * fraction, power, 9409 + i * 121);
   }
 }
 
+function battleMarker(faction, x, y, facing, options = {}) {
+  const color = factionColor(faction);
+  const { vehicle = false, arrival = 1, trail = false, size = 1 } = options;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(facing * size, size);
+  ctx.fillStyle = 'rgba(46,36,23,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(2, 6, vehicle ? 15 : 13, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (trail && arrival < 0.98) {
+    ctx.strokeStyle = color;
+    ctx.setLineDash([2, 5]);
+    ctx.beginPath(); ctx.moveTo(-42 + 16 * arrival, 0); ctx.lineTo(-15, 0); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#FCFBF7';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  if (vehicle) ctx.roundRect(-14, -8, 28, 16, 3);
+  else {
+    ctx.moveTo(13, 0);
+    ctx.lineTo(-9, -8);
+    ctx.lineTo(-12, 0);
+    ctx.lineTo(-9, 8);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#FCFBF7';
+  ctx.fillRect(vehicle ? 4 : -4, -3, 2, 6);
+  if (vehicle) {
+    ctx.fillStyle = '#303946';
+    for (const wheel of [-9, 7]) for (const edge of [-10, 7]) ctx.fillRect(wheel, edge, 5, 3);
+  }
+  ctx.restore();
+}
 // 固定交战预设。比例和时序只由播放时间与画面尺寸决定。
 function drawEngagement(e, t) {
   if (t < e.t0 || t >= e.t1) return;
@@ -1183,16 +1290,27 @@ function drawEngagement(e, t) {
   const opacity = easeOut(E(u, 0, 0.11)) * (1 - E(u, 0.87, 1));
   const [x, y] = P(...e.at);
   const atlas = cinematic();
-  const convoy = e.variant === 'column';
-  const angle = e.variant === 'breach' ? -1.65 : -0.40;
+  const variant = e.variant || 'front';
+  const scaleName = e.scale || 'battle';
+  const grand = scaleName === 'grand';
+  const skirmish = scaleName === 'skirmish';
+  const convoy = variant === 'column';
+  const angle = variant === 'breach' ? -1.65 : variant === 'breakout' ? -0.85 : -0.40;
   const close = easeIO(E(u, 0.06, 0.42));
   const gap = 146 - close * 46;
-  const scale = atlas ? 1.38 : 1.28;
+  const scale = (atlas ? 1.38 : 1.28) * (grand ? 1.16 : skirmish ? 0.92 : 1);
+  const rows = skirmish ? 3 : grand ? 7 : 5;
+  const rowGap = skirmish ? 40 : grand ? 27 : 34;
+  const rowOffset = (i) => (i - (rows - 1) / 2) * rowGap;
+  const attacker = e.faction === 'red' ? 'red' : 'blue';
+  const defender = attacker === 'red' ? 'blue' : 'red';
+  const attackSign = attacker === 'red' ? -1 : 1;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
   ctx.scale(K * scale, K * scale);
   ctx.globalAlpha = opacity;
+  ctx.lineJoin = 'round';
 
   // 地图上的纸色接触区和边缘刻度，在烟尘散去后仍能辨认位置。
   let zone = 'rgba(238,211,161,0.34)';
@@ -1208,61 +1326,155 @@ function drawEngagement(e, t) {
   ctx.lineWidth = 1.8;
   ctx.setLineDash([5, 7]);
   ctx.beginPath();
-  ctx.ellipse(0, 0, 105, 62, 0, 0, Math.PI * 2);
+  const zoneRx = grand ? 132 : skirmish ? 90 : 105;
+  const zoneRy = grand ? 76 : skirmish ? 54 : 62;
+  ctx.ellipse(0, 0, zoneRx, zoneRy, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.setLineDash([]);
 
-  const columnFaction = atlas && e.faction === 'red' ? 'red' : 'blue';
-  for (const [sign, faction] of [[-1, 'red'], [1, 'blue']]) {
-    const color = factionColor(faction);
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 2.5;
-    for (let i = 0; i < 5; i++) {
-      const vehicle = convoy && faction === columnFaction;
-      const arrival = atlas ? easeIO(E(u, 0.05 + i * 0.032, 0.39 + i * 0.033)) : close;
-      const wave = (1 - close) * (i % 2 ? 10 : -5);
-      const carry = atlas && e.variant === 'breach' && faction === columnFaction ? 58 * easeIO(E(u, 0.68, 0.91)) : 0;
-      const dx = sign * (gap + 26 * (close - arrival) + (vehicle ? i * 30 : Math.abs(i - 2) * 20) + wave - carry);
-      const dy = vehicle ? i * -2 + 11 : (i - 2) * 34;
+  // 战役级画面：远处未散尽的烟尘与曳光，让主战场之外也有纵深。
+  if (grand) {
+    const srnd = mulberry32(6611 + rows);
+    for (let k = 0; k < 4; k++) {
+      const sx = (srnd() - 0.5) * 360, sy = (srnd() - 0.5) * 180;
+      const r = 48 + srnd() * 36;
+      const breathe = 0.55 + 0.45 * Math.sin(t * 1.9 + k * 1.7);
+      const haze = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      haze.addColorStop(0, 'rgba(70,55,40,' + (0.18 * breathe) + ')');
+      haze.addColorStop(0.55, 'rgba(104,83,58,' + (0.1 * breathe) + ')');
+      haze.addColorStop(1, 'rgba(104,83,58,0)');
+      ctx.fillStyle = haze;
+      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+    }
+    const trnd = mulberry32(771);
+    ctx.save();
+    ctx.lineWidth = 1.6;
+    for (let k = 0; k < 10; k++) {
+      const phase = (t * 0.9 + k * 0.173) % 1;
+      const y0 = (trnd() - 0.5) * 160;
+      const x0 = -150 + trnd() * 300;
+      const len = 22 + trnd() * 40;
+      const dir = k % 2 ? 1 : -1;
+      ctx.strokeStyle = 'rgba(255,214,130,' + (0.55 * (1 - phase)) + ')';
+      ctx.beginPath();
+      ctx.moveTo(x0 + dir * phase * 36, y0);
+      ctx.lineTo(x0 + dir * (phase * 36 + len), y0 + (trnd() - 0.5) * 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  if (variant === 'assault') {
+    for (let i = 0; i < rows; i++) {
       ctx.save();
-      ctx.translate(dx, dy);
-      ctx.scale(-sign, 1);
-      if (atlas) {
-        ctx.globalAlpha = opacity * E(u, i * 0.024, i * 0.024 + 0.12);
-        if (arrival < 0.98) {
-          ctx.strokeStyle = color;
-          ctx.setLineDash([2, 5]);
-          ctx.beginPath(); ctx.moveTo(-42 + 16 * arrival, 0); ctx.lineTo(-15, 0); ctx.stroke();
-          ctx.setLineDash([]);
+      ctx.globalAlpha = opacity * E(u, 0.02 + i * 0.012, 0.2 + i * 0.012);
+      battleMarker(defender, -attackSign * (gap * 0.56), rowOffset(i) * 0.72, attackSign, { arrival: 1 });
+      ctx.restore();
+    }
+    const waves = skirmish ? 1 : grand ? 3 : 2;
+    for (let wave = 0; wave < waves; wave++) {
+      for (let i = 0; i < rows; i++) {
+        const adv = easeIO(E(u, 0.05 + wave * 0.05, 0.56 + wave * 0.05));
+        const start = gap + 85 + wave * (grand ? 58 : 42);
+        const end = gap * 0.62 + wave * 27;
+        const dist = start + (end - start) * adv;
+        const dx = attackSign * dist;
+        const dy = rowOffset(i) + (wave - (waves - 1) / 2) * rowGap * 0.42;
+        ctx.save();
+        ctx.globalAlpha = opacity * easeOut(E(u, wave * 0.05, 0.2 + wave * 0.05)) * (1 - wave * 0.14);
+        battleMarker(attacker, dx, dy, -attackSign, { arrival: adv, trail: atlas, size: 1 - wave * 0.06 });
+        ctx.restore();
+      }
+    }
+  } else if (variant === 'pincer') {
+    const n = skirmish ? 4 : grand ? 8 : 6;
+    const rx = gap * 0.34, ry = gap * 0.4;
+    for (let k = 0; k < n; k++) {
+      const a = k * Math.PI * 2 / n + 0.35;
+      const px = Math.cos(a) * rx, py = Math.sin(a) * ry;
+      ctx.save();
+      ctx.globalAlpha = opacity * E(u, 0.02 + k * 0.01, 0.18 + k * 0.01);
+      battleMarker(defender, px, py, px < 0 ? 1 : -1, { size: 0.82 });
+      ctx.restore();
+    }
+    const wings = skirmish ? 1 : grand ? 3 : 2;
+    for (const side of [-1, 1]) {
+      for (let wave = 0; wave < wings; wave++) {
+        for (let i = 0; i < rows; i++) {
+          const adv = easeIO(E(u, 0.05 + wave * 0.05, 0.55 + wave * 0.05));
+          const start = gap + 90 + wave * (grand ? 54 : 40);
+          const end = gap * 0.46 + wave * 24;
+          const dist = start + (end - start) * adv;
+          const dx = side * dist;
+          const dy = rowOffset(i) * (1 - wave * 0.16) + (wave - (wings - 1) / 2) * 11;
+          ctx.save();
+          ctx.globalAlpha = opacity * easeOut(E(u, wave * 0.05, 0.2 + wave * 0.05)) * (1 - wave * 0.12);
+          battleMarker(attacker, dx, dy, -side, { arrival: adv, trail: atlas, size: 1 - wave * 0.07 });
+          ctx.restore();
         }
       }
-      ctx.fillStyle = 'rgba(46,36,23,0.18)';
-      ctx.beginPath();
-      ctx.ellipse(2, 6, vehicle ? 15 : 13, 8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = color;
-      ctx.strokeStyle = '#FCFBF7';
-      ctx.beginPath();
-      if (vehicle) ctx.roundRect(-14, -8, 28, 16, 3);
-      else {
-        ctx.moveTo(13, 0);
-        ctx.lineTo(-9, -8);
-        ctx.lineTo(-12, 0);
-        ctx.lineTo(-9, 8);
-        ctx.closePath();
-      }
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FCFBF7';
-      ctx.fillRect(vehicle ? 4 : -4, -3, 2, 6);
-      if (vehicle) {
-        ctx.fillStyle = '#303946';
-        for (const wheel of [-9, 7]) for (const edge of [-10, 7]) ctx.fillRect(wheel, edge, 5, 3);
-      }
+    }
+    ctx.save();
+    ctx.strokeStyle = factionColor(attacker);
+    ctx.globalAlpha = opacity * 0.5 * E(u, 0.2, 0.5) * (1 - E(u, 0.85, 1));
+    ctx.setLineDash([10, 9]);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, gap * 0.82, gap * 0.62, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (variant === 'breakout') {
+    const ringN = skirmish ? 6 : grand ? 12 : 8;
+    const rx = gap * 0.86, ry = gap * 0.6;
+    for (let k = 0; k < ringN; k++) {
+      const a = k * Math.PI * 2 / ringN + 0.2;
+      const px = Math.cos(a) * rx, py = Math.sin(a) * ry;
+      if (px * attackSign > rx * 0.5) continue;
+      ctx.save();
+      ctx.globalAlpha = opacity * E(u, 0.02 + (k % 4) * 0.014, 0.2 + (k % 4) * 0.014);
+      battleMarker(defender, px, py, px < 0 ? 1 : -1, { size: 0.86 });
       ctx.restore();
+    }
+    ctx.save();
+    ctx.strokeStyle = factionColor(defender);
+    ctx.globalAlpha = opacity * 0.55 * E(u, 0.12, 0.42) * (1 - E(u, 0.86, 1));
+    ctx.setLineDash([9, 8]);
+    ctx.lineWidth = 2.4;
+    const half = 0.55;
+    const base = attackSign === 1 ? 0 : Math.PI;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, base + half, base + Math.PI * 2 - half);
+    ctx.stroke();
+    ctx.restore();
+    for (let i = 0; i < rows; i++) {
+      const adv = easeIO(E(u, 0.1 + i * 0.014, 0.72 + i * 0.014));
+      const dist = 26 + (gap + 150) * adv;
+      const dy = rowOffset(i) * (0.55 + 0.5 * adv);
+      ctx.save();
+      ctx.globalAlpha = opacity * E(u, 0.04 + i * 0.014, 0.22 + i * 0.014);
+      battleMarker(attacker, attackSign * dist, dy, attackSign, { arrival: adv, trail: atlas });
+      ctx.restore();
+    }
+  } else {
+    const columnFaction = atlas && e.faction === 'red' ? 'red' : 'blue';
+    const extraWave = grand && variant !== 'column';
+    for (const [side, faction] of [[-1, 'red'], [1, 'blue']]) {
+      const waves = extraWave ? 2 : 1;
+      for (let wave = 0; wave < waves; wave++) {
+        for (let i = 0; i < rows; i++) {
+          const vehicle = convoy && faction === columnFaction;
+          const arrival = atlas ? easeIO(E(u, 0.05 + i * 0.032, 0.39 + i * 0.033)) : close;
+          const waveOffset = (1 - close) * (i % 2 ? 10 : -5);
+          const carry = atlas && variant === 'breach' && faction === columnFaction ? 58 * easeIO(E(u, 0.68, 0.91)) : 0;
+          const dx = side * (gap + 26 * (close - arrival) + (vehicle ? i * 30 : Math.abs(i - (rows - 1) / 2) * (rows > 5 ? 15 : 20)) + waveOffset - carry + wave * (grand ? 75 : 0));
+          const dy = vehicle ? i * -2 + 11 : rowOffset(i) + wave * rowGap * 0.85;
+          ctx.save();
+          if (atlas) ctx.globalAlpha = opacity * E(u, i * 0.024 + wave * 0.02, i * 0.024 + 0.12 + wave * 0.02) * (wave ? 0.7 : 1);
+          battleMarker(faction, dx, dy, -side, { vehicle, arrival, trail: atlas && !vehicle });
+          ctx.restore();
+        }
+      }
     }
   }
 
@@ -1273,12 +1485,15 @@ function drawEngagement(e, t) {
   }
   // 固定种子与时间采样保证同一场景逐帧可复现。
   const rnd = mulberry32(1847);
-  for (let hit = 0; hit < 4; hit++) {
-    const start = 0.36 + hit * 0.095;
-    const hx = -78 + hit * 52 + (rnd() - 0.5) * 12;
+  const hits = skirmish ? 3 : grand ? 6 : 4;
+  const spread = skirmish ? 150 : grand ? 330 : 235;
+  for (let hit = 0; hit < hits; hit++) {
+    const start = 0.34 + (0.36 * hit) / Math.max(1, hits - 1);
+    const hx = (hit / Math.max(1, hits - 1) - 0.5) * spread + (rnd() - 0.5) * 14;
     const hy = (hit % 2 ? -1 : 1) * 25 + (rnd() - 0.5) * 16;
     const age = (u - start) / 0.32;
-    for (let i = 0; i < 7; i++) {
+    const puffs = grand ? 10 : 7;
+    for (let i = 0; i < puffs; i++) {
       const side = rnd() - 0.5, width = 11 + 17 * rnd(), rise = 22 + rnd() * 53;
       if (age <= 0 || age >= 1) continue;
       const px = hx + (side * 62 + 39) * age;
@@ -1576,6 +1791,73 @@ function drawAtlasEnd(e, t) {
   }
   ctx.restore();
 }
+function drawCover(t) {
+  const c = S.cover;
+  if (!c) return;
+  const alpha = 1 - E(t, c.t1 - 0.55, c.t1);
+  if (alpha <= 0) return;
+  const dark = cinematic();
+  const ink = dark ? '#282B24' : STYLE.ink;
+  const accent = dark ? '#864431' : STYLE.hl;
+  const secondary = dark ? '#5A5145' : '#4B535A';
+  const halo = dark ? '#F6F0E1' : '#FAF9F5';
+  const cx = W / 2;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // 与正文同一张纸质地图：地图压成淡底，再叠纸色、颗粒与上下暗角。
+  ctx.fillStyle = dark ? 'rgba(238,231,215,0.91)' : 'rgba(244,242,236,0.93)';
+  ctx.fillRect(0, 0, W, H);
+  if (TEX) {
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.drawImage(TEX, 0, 0);
+    ctx.restore();
+  }
+  const vignette = ctx.createLinearGradient(0, 0, 0, H);
+  vignette.addColorStop(0, 'rgba(255,247,228,0.32)');
+  vignette.addColorStop(0.55, 'rgba(255,255,255,0)');
+  vignette.addColorStop(1, 'rgba(60,50,30,0.2)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = dark ? 'rgba(98,76,47,0.35)' : 'rgba(22,24,28,0.22)';
+  ctx.lineWidth = 1.5 * K;
+  ctx.strokeRect(58 * K, 86 * K, W - 116 * K, H - 172 * K);
+
+  text('历史战役地图', cx, 268 * K, { size: 27, weight: 700, color: accent, align: 'center', halo, haloW: 6 });
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2 * K;
+  ctx.beginPath();
+  ctx.moveTo(cx - 250 * K, 268 * K); ctx.lineTo(cx - 130 * K, 268 * K);
+  ctx.moveTo(cx + 130 * K, 268 * K); ctx.lineTo(cx + 250 * K, 268 * K);
+  ctx.stroke();
+
+  const chars = Array.from(c.title || S.title || '');
+  let lines = [chars.join('')];
+  if (chars.length > 7) {
+    const half = Math.ceil(chars.length / 2);
+    lines = [chars.slice(0, half).join(''), chars.slice(half).join('')];
+  }
+  const widest = Math.max(...lines.map((line) => Array.from(line).length), 1);
+  const titleSize = clamp(Math.floor(840 / widest), 62, 116);
+  const step = titleSize * 1.16;
+  const top = 790 - (lines.length - 1) * step / 2;
+  lines.forEach((line, i) => text(line, cx, (top + i * step) * K, {
+    size: titleSize, weight: 900, color: ink, align: 'center', halo, haloW: 8,
+  }));
+  const ruleY = top + (lines.length - 1) * step + titleSize * 0.95;
+  ctx.fillStyle = accent;
+  ctx.fillRect(cx - 58 * K, (ruleY - 2) * K, 116 * K, 5 * K);
+  let y = ruleY + 78;
+  if (c.date) {
+    text(c.date, cx, y * K, { size: 40, color: secondary, align: 'center', halo, haloW: 6 });
+    y += 74;
+  }
+  if (c.subtitle) text(c.subtitle, cx, y * K, { size: 34, weight: 500, color: secondary, align: 'center', halo, haloW: 6 });
+
+  if (c.watermark) text(c.watermark, cx, (H / K) - 196, { size: 22, weight: 500, color: secondary, align: 'center', halo, haloW: 4 });
+  text('战史地图推演', cx, (H / K) - 142, { size: 19, color: accent, align: 'center', halo, haloW: 4 });
+  ctx.restore();
+}
 function drawAtlasHUD(t) {
   const chapter = (S.timestamp || []).find((c) => t >= c.t0 && t < c.t1);
   drawAtlasHeader(t, chapter);
@@ -1700,8 +1982,13 @@ window.renderFrame = (t) => {
     ctx.fillStyle = cinematic() ? 'rgba(32,38,33,' + dim + ')' : 'rgba(10,12,16,' + dim + ')';
     ctx.fillRect(0, 0, W, H);
   }
-  if (cinematic()) drawAtlasHUD(t);
-  else drawHUD(t);
+  const cover = S.cover;
+  const hudVisible = !cover || t >= cover.t1 - 0.55;
+  if (hudVisible) {
+    if (cinematic()) drawAtlasHUD(t);
+    else drawHUD(t);
+  }
+  if (cover && t < cover.t1) drawCover(t);
   return true;
 };
 window.grab = (q) => cv.toDataURL('image/jpeg', q || 0.92);

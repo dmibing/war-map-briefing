@@ -1,6 +1,6 @@
 # war-map-briefing
 
-基于史料制作中文历史战役地图片。完整战役默认约两分钟，输出 1080×1920、30 fps 的无声 H.264 MP4，附成片抽帧与出处。
+基于史料制作中文历史战役地图片。完整战役默认约两分钟，片头自动加同风格封面，输出 1080×1920、30 fps 的无声 H.264 MP4，附封面帧、成片抽帧与出处。
 
 ## 快速开始
 
@@ -11,7 +11,7 @@ node "war-map-briefing\scripts\run.mjs" "<单集目录>" --preview
 node "war-map-briefing\scripts\run.mjs" "<单集目录>"
 ```
 
-`episode.json` 管地理，`story.json` 管历史章节、字幕和地图信息。引擎编译场景、固定编排并检查镜头、路线、番号牌和战斗效果。成片在 `out/`。已有 `scene.json` 的单集也可以直接运行。
+`episode.json` 管地理，`story.json` 管历史章节、字幕和地图信息。引擎编译场景、固定编排并检查镜头、路线、番号牌和战斗效果；交战可选 `front`、`column`、`breach`、`assault`、`pincer`、`breakout` 与 `skirmish` / `battle` / `grand` 规模，路线自动平滑成弧线。成片在 `out/`，并导出 `cover.png`。已有 `scene.json` 的单集也可以直接运行。
 
 ## 依赖与数据
 

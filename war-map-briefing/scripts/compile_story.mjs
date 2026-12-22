@@ -183,10 +183,11 @@ function compileMotif(input, location, chapter, point) {
   switch (type) {
     case 'arrow': {
       const intent = choices(input.intent ?? 'movement', location + '.intent', ['movement', 'road', 'withdrawal']);
+      const path = mapPath(input.path, location + '.path', point);
       return {
         ...cue,
         faction: faction(intent === 'road' ? ['dark'] : ['red', 'blue']),
-        path: mapPath(input.path, location + '.path', point),
+        path,
         width: intent === 'road' ? 7 : 13,
         style: intent === 'movement' ? 'solid' : 'dashed',
         arrowhead: intent !== 'road',
@@ -288,15 +289,16 @@ function compileAirSupport(input, location, chapter, point) {
 }
 
 function contactCue(input, location, chapter, point, atlas) {
-  fields(input, location, ['variant', 'at', 'beat', 'faction', ...(atlas ? ['fire'] : [])]);
-  const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery']) : undefined;
+  fields(input, location, ['variant', 'at', 'beat', 'faction', 'scale', ...(atlas ? ['fire'] : [])]);
+  const fire = atlas ? choices(input.fire, location + '.fire', ['impact', 'artillery', 'barrage']) : undefined;
   const beat = chapterBeat(input.beat ?? 2, location + '.beat', chapter.count);
   const desiredStart = chapter.t0 + (beat - 1) * BEAT + 1.4 - CONTACT_DURATION * 0.49;
   const t0 = round(Math.max(chapter.t0 + 1.2, Math.min(chapter.contentEnd - CONTACT_DURATION, desiredStart)));
   return {
     type: 'engagement',
     ...(fire ? { fire } : {}),
-    variant: choices(input.variant, location + '.variant', ['front', 'column', 'breach']),
+    variant: choices(input.variant, location + '.variant', ['front', 'column', 'breach', 'assault', 'pincer', 'breakout']),
+    scale: choices(input.scale ?? 'battle', location + '.scale', ['skirmish', 'battle', 'grand']),
     faction: choices(input.faction ?? 'blue', location + '.faction', ['red', 'blue']),
     at: input.at === undefined ? [...chapter.focus] : point(input.at, location + '.at'),
     t0,
@@ -358,7 +360,7 @@ function compileRegionalOpening(episode, point, placeNames) {
 
 export function buildScene(episode, story) {
   const { point, placeNames } = mapInput(episode);
-  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters']);
+  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters', 'cover']);
   const regionalOpening = compileRegionalOpening(episode, point, placeNames);
   const version = choices(story.version ?? 1, 'story.version', [1, 2]);
   const atlas = version === 2 ? compileAtlas(episode.atlas, point) : null;
@@ -373,6 +375,20 @@ export function buildScene(episode, story) {
   const title = displayText(story.title, 'story.title', 15);
   const watermark = displayText(story.watermark ?? '历史地图示意 · 番号与路线为示意', 'story.watermark', 28);
   if (!watermark.includes('示意')) throw new Error('story.watermark 需要带「示意」二字');
+  const coverInput = story.cover ?? {};
+  fields(coverInput, 'story.cover', ['subtitle', 'date', 'duration']);
+  const coverDuration = round(coverInput.duration === undefined ? 3 : bounded(coverInput.duration, 'story.cover.duration', 2, 4));
+  const cover = {
+    t0: 0, t1: coverDuration, title, watermark,
+    ...(coverInput.subtitle === undefined ? {} : { subtitle: displayText(coverInput.subtitle, 'story.cover.subtitle', 22) }),
+    ...(coverInput.date === undefined ? {} : { date: displayText(coverInput.date, 'story.cover.date', 16) }),
+  };
+  // 封面是片头独立段落：正文所有绝对时间整体后移，区域地图开场从封面结束后开始。
+  const opening = regionalOpening && {
+    ...regionalOpening,
+    hold: round(coverDuration + regionalOpening.hold),
+    end: round(coverDuration + regionalOpening.end),
+  };
   const detailZoom = bounded(story.detailZoom ?? 13, 'story.detailZoom', 3, 18);
   const names = story.legend ?? { red: '红方', blue: '蓝方' };
   fields(names, 'story.legend', ['red', 'blue']);
@@ -411,7 +427,7 @@ export function buildScene(episode, story) {
   const timestamp = [];
   const captions = [];
   const elements = [];
-  let contentEnd = 0;
+  let contentEnd = coverDuration;
   for (const [i, input] of story.chapters.entries()) {
     const location = '第 ' + (i + 1) + ' 章';
     fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', 'controlOverview', ...(atlas ? ['command', 'cooperation', 'airSupport', 'control'] : [])]);
@@ -431,7 +447,7 @@ export function buildScene(episode, story) {
     contentEnd = t0 + BEAT * count;
     const t1 = contentEnd + (last ? closingDuration : 0);
     const chapter = { t0, contentEnd, count, focus };
-    const pulseStart = i === 0 && regionalOpening ? Math.min(regionalOpening.end, contentEnd - 3.85) : t0;
+    const pulseStart = i === 0 && opening ? Math.min(opening.end, contentEnd - 3.85) : t0;
     const focusPulse = { type: 'pulse', at: [...focus], t0: pulseStart + 1.28, t1: pulseStart + 3.85, color: '#9D332D' };
     const rawMotifs = input.motifs ?? [];
     if (!Array.isArray(rawMotifs)) throw new Error(location + '.motifs 需要数组');
@@ -496,18 +512,25 @@ export function buildScene(episode, story) {
       if (/飞机支援|飞机掩护|航空兵支援|获得空援|发动空袭/.test(text) && airSupport?.variant !== 'support') {
         throw new Error(location + ' 已提及空中支援，须配 airSupport: support 预设');
       }
-      if (/炮火|炮击|炮兵支援/.test(text) && contact?.fire !== 'artillery') {
-        throw new Error(location + ' 已提及炮火，须配 engagement.fire: artillery');
+      if (/炮火|炮击|炮兵支援/.test(text) && !['artillery', 'barrage'].includes(contact?.fire)) {
+        throw new Error(location + ' 已提及炮火，须配 engagement.fire: artillery 或 barrage');
+      }
+      if (/炮火覆盖|持续炮击|炮火准备|弹幕/.test(text) && contact?.fire !== 'barrage') {
+        throw new Error(location + ' 已提及持续炮火或炮火覆盖，须配 engagement.fire: barrage');
       }
     }
 
-    if (i === 0 && regionalOpening) {
-      if (regionalOpening.zoom >= zoom) throw new Error('首章战区镜头必须比区域开场更近');
-      camera.push({ t: 0, center: regionalOpening.center, zoom: regionalOpening.zoom });
-      camera.push({ t: regionalOpening.hold, center: regionalOpening.center, zoom: regionalOpening.zoom });
-      camera.push({ t: regionalOpening.end, center: [...focus], zoom, ease: 'io' });
+    if (i === 0 && opening) {
+      if (opening.zoom >= zoom) throw new Error('首章战区镜头必须比区域开场更近');
+      camera.push({ t: 0, center: opening.center, zoom: opening.zoom });
+      camera.push({ t: coverDuration, center: opening.center, zoom: opening.zoom });
+      camera.push({ t: opening.hold, center: opening.center, zoom: opening.zoom });
+      camera.push({ t: opening.end, center: [...focus], zoom, ease: 'io' });
     } else {
-      if (i === 0) camera.push({ t: 0, center: [...focus], zoom: round(zoom - 0.12) });
+      if (i === 0) {
+        camera.push({ t: 0, center: [...focus], zoom: round(zoom - 0.12) });
+        camera.push({ t: coverDuration, center: [...focus], zoom: round(zoom - 0.12) });
+      }
       camera.push({ t: round(t0 + CAMERA_SETTLE), center: [...focus], zoom, ease: 'io' });
     }
     camera.push({ t: t1, center: [...focus], zoom: round(zoom + ZOOM_DRIFT[kind]), ease: 'linear' });
@@ -540,9 +563,10 @@ export function buildScene(episode, story) {
     id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + closingDuration,
     geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, hudTopInset: HUD_TOP_INSET, watermark,
     ...(atlas ? { atlas } : {}),
-    ...(regionalOpening ? { regionalOpening } : {}),
+    ...(opening ? { regionalOpening: opening } : {}),
     ...(Object.keys(factionColors).length ? { factionColors } : {}),
-    camera, timestamp, legend: { t0: 0, t1: contentEnd, items: legendItems }, captions, elements, end,
+    cover,
+    camera, timestamp, legend: { t0: coverDuration, t1: contentEnd, items: legendItems }, captions, elements, end,
   };
 }
 

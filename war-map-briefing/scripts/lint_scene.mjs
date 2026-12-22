@@ -44,6 +44,16 @@ if (!(W > 0 && H > 0)) err('w / h 必须是正数');
 if (!(fps >= 1 && fps <= 60)) err('fps 需在 1–60 之间');
 if (!(duration > 0)) err('duration 必须是正数');
 if (!GEO) warn('还没有 ' + (S.geo || 'geo/geo.json') + '：先跑 prep_geo.mjs，本轮跳过实际地名与河道图层检查');
+const bodyStart = S.cover ? S.cover.t1 : 0;
+if (S.cover) {
+  const cv = S.cover;
+  if (!num(cv.t0) || cv.t0 !== 0 || !num(cv.t1) || cv.t1 <= 0) err('cover 需要 t0=0 和正的 t1');
+  else if (cv.t1 < 2 || cv.t1 > 4) err('封面时长需在 2–4 秒之间');
+  if (typeof cv.title !== 'string' || !cv.title.trim()) err('cover.title 不能为空');
+  if (!String(cv.watermark ?? '').includes('示意')) err('cover.watermark 必须带「示意」二字');
+  const firstChapter = (S.timestamp || [])[0];
+  if (firstChapter && Math.abs(firstChapter.t0 - cv.t1) > 0.01) err('正文 timestamp 应从封面结束处（' + cv.t1 + 's）开始');
+}
 
 // 镜头
 const cam = S.camera || [];
@@ -121,7 +131,7 @@ const ts = S.timestamp || [];
 for (let i = 0; i < ts.length; i++) {
   if (!(num(ts[i].t0) && num(ts[i].t1) && ts[i].t0 < ts[i].t1)) err('timestamp[' + i + '] 的 t0 / t1 不合法');
   if (i && ts[i].t0 < ts[i - 1].t1) err('timestamp 时间重叠：' + (i - 1) + ' 与 ' + i);
-  if (i === 0 && ts[i].t0 > 0.01) warn('timestamp[0] 不是从 0 开始，开头几秒左上角没有时间');
+  if (i === 0 && Math.abs(ts[i].t0 - bodyStart) > 0.01) warn('timestamp[0] 没有从正文开始处（' + bodyStart + 's）开始，开头几秒左上角没有时间');
   if (ts[i].text && textW(ts[i].text, 46) > W * 0.55) err('时间戳「' + ts[i].text + '」太宽，会撞上右上角图例');
 }
 if (S.legend && !(Array.isArray(S.legend.items) && S.legend.items.length)) err('legend.items 不能为空');
@@ -142,7 +152,10 @@ for (const [i, e] of els.entries()) {
   const need = TYPES[e.type];
   if (!need) { err('elements[' + i + '] 的 type=' + e.type + ' 不认识'); continue; }
   for (const k of need) if (e[k] === undefined || e[k] === null || e[k] === '') { err('elements[' + i + ']（' + e.type + '）缺 ' + k); }
-  if (e.type === 'engagement' && e.variant !== undefined && !['front', 'column', 'breach'].includes(e.variant)) err('engagement.variant 需为 front / column / breach');
+  if (e.type === 'engagement' && e.variant !== undefined && !['front', 'column', 'breach', 'assault', 'pincer', 'breakout'].includes(e.variant)) err('engagement.variant 需为 front / column / breach / assault / pincer / breakout');
+  if (e.type === 'engagement' && e.scale !== undefined && !['skirmish', 'battle', 'grand'].includes(e.scale)) err('engagement.scale 需为 skirmish / battle / grand');
+  if (e.type === 'engagement' && e.fire !== undefined && !['impact', 'artillery', 'barrage'].includes(e.fire)) err('engagement.fire 需为 impact / artillery / barrage');
+  if (e.type === 'arrow' && Array.isArray(e.path) && e.path.length < 3) warn('elements[' + i + ']（arrow）只有两个控制点：引擎会自动弯弧，但仍建议补中间控制点贴合地形与道路');
   if (e.type === 'engagement' && (!(e.t0 >= 0 && e.t1 <= duration) || e.t1 - e.t0 < 4 || e.t1 - e.t0 > 9)) err('engagement 预设须在片长内持续 4–9 秒');
   if (!num(e.t0)) { err('elements[' + i + ']（' + e.type + '）缺 t0'); continue; }
   for (const k of ['t1', 't2']) if (e[k] !== undefined && !(num(e[k]) && e[k] > e.t0)) err('elements[' + i + ']（' + e.type + '）的 ' + k + ' 必须大于 t0');
@@ -283,7 +296,7 @@ if (!fs.existsSync(path.join(epDir, 'sources.md'))) (briefing ? err : warn)('单
 if (briefing) {
   if (typeof S.title !== 'string' || !S.title.trim() || textW(S.title, 27) > W * 0.5) err('briefing 需要可在日期条内读完的 title');
   if (!num(S.detailZoom) || S.detailZoom < 3 || S.detailZoom > 18) err('briefing 的 detailZoom 需在 3–18 之间');
-  if (!ts.length || ts[0].t0 !== 0 || Math.abs((ts.at(-1)?.t1 ?? 0) - duration) > 0.01) err('briefing 的 timestamp 章节须覆盖全片，包括结尾');
+  if (!ts.length || Math.abs(ts[0].t0 - bodyStart) > 0.01 || Math.abs((ts.at(-1)?.t1 ?? 0) - duration) > 0.01) err('briefing 的 timestamp 章节须从正文开始处覆盖到片尾');
   if (duration >= 20 && ts.length < 2) err('20 秒及以上的 briefing 至少需要两个章节');
   for (const [i, c] of ts.entries()) {
     const label = '章节 ' + (i + 1) + ' ' + (c.chapter ?? '');

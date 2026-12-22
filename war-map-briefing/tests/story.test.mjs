@@ -8,17 +8,34 @@ const read = (name) => JSON.parse(readFileSync(new URL(name, sample), 'utf8'));
 const episode = read('episode.json');
 const story = read('story.json');
 
-test('sample compiles to a repeatable 120-second cinematic timeline', () => {
+test('sample compiles to a repeatable 123-second cinematic timeline with a 3-second cover', () => {
   const scene = buildScene(episode, story);
   assert.deepEqual(scene, buildScene(structuredClone(episode), structuredClone(story)));
   assert.equal(scene.presentation, 'cinematic');
   assert.equal(scene.hudTopInset, 120);
-  assert.equal(scene.duration, 120);
+  assert.equal(scene.cover.t0, 0);
+  assert.equal(scene.cover.t1, 3);
+  assert.equal(scene.cover.title, story.title);
+  assert.equal(scene.cover.watermark, story.watermark);
+  assert.equal(scene.duration, 123);
   assert.equal(scene.camera[0].t, 0);
   assert.equal(scene.camera.at(-1).t, scene.duration);
-  assert.equal(scene.end.t0, 116);
+  assert.equal(scene.end.t0, 119);
+  assert.equal(scene.timestamp[0].t0, 3);
   assert.equal(scene.captions.length, 29);
   assert.ok(scene.captions.every((caption) => caption.t1 - caption.t0 === 4));
+  assert.ok(scene.captions.every((caption) => caption.t0 >= scene.cover.t1));
+});
+
+test('cover copy and duration can be configured but stay bounded', () => {
+  const input = { ...story, cover: { subtitle: '晋北 · 1937', date: '1937年9月', duration: 4 } };
+  const scene = buildScene(episode, input);
+  assert.equal(scene.cover.t1, 4);
+  assert.equal(scene.cover.subtitle, '晋北 · 1937');
+  assert.equal(scene.cover.date, '1937年9月');
+  assert.equal(scene.timestamp[0].t0, 4);
+  assert.throws(() => buildScene(episode, { ...story, cover: { duration: 1 } }), /duration/);
+  assert.throws(() => buildScene(episode, { ...story, cover: { style: 'youtube' } }), /不是输入字段/);
 });
 
 test('each battle receives a built-in engagement within the chapter', () => {
@@ -85,7 +102,8 @@ test('v1 remains compatible without the new map layers or fire fields', () => {
   }
   const scene = buildScene({ ...episode, atlas: undefined }, old);
   assert.equal(scene.atlas, undefined);
-  assert.equal(scene.duration, 120);
+  assert.equal(scene.cover.t1, 3);
+  assert.equal(scene.duration, 123);
 });
 
 test('complete campaigns require both sides in command and cooperation', () => {
@@ -115,6 +133,22 @@ test('v2 compiles air support and requires a matching preset for explicit narrat
   const missingArtillery = structuredClone(story);
   missingArtillery.chapters.find((c) => c.title === '团城口正面争夺').engagement.fire = 'impact';
   assert.throws(() => buildScene(episode, missingArtillery), /engagement.fire: artillery/);
+});
+
+test('larger battle presets, scales and barrage fire compile for campaign openings', () => {
+  for (const [variant, scale, fire] of [['assault', 'grand', 'barrage'], ['pincer', 'grand', 'artillery'], ['breakout', 'skirmish', 'barrage']]) {
+    const input = structuredClone(story);
+    input.chapters.find((chapter) => chapter.engagement).engagement = { variant, scale, fire };
+    const scene = buildScene(episode, input);
+    const cue = scene.elements.find((element) => element.type === 'engagement' && element.variant === variant);
+    assert.equal(cue.scale, scale);
+    assert.equal(cue.fire, fire);
+  }
+  const input = structuredClone(story);
+  input.chapters.find((chapter) => chapter.engagement).engagement.variant = 'straight-single-line';
+  assert.throws(() => buildScene(episode, input), /variant/);
+  input.chapters.find((chapter) => chapter.engagement).engagement = { variant: 'front', fire: 'impact', scale: 'huge' };
+  assert.throws(() => buildScene(episode, input), /scale/);
 });
 
 test('gate profiles are reusable independently of the gate name', () => {
@@ -152,7 +186,10 @@ test('China theater maps require a full-screen regional camera and separate labe
     for (const zone of chapter.control ?? []) zone.status = 'held';
   }
   const scene = buildScene(regional, input);
-  assert.deepEqual(scene.camera.slice(0, 3).map((frame) => frame.t), [0, 1.5, 7]);
+  assert.deepEqual(scene.camera.slice(0, 4).map((frame) => frame.t), [0, 3, 4.5, 10]);
+  assert.deepEqual(scene.camera[0].center, regional.regionalOpening.center);
+  assert.equal(scene.regionalOpening.hold, 4.5);
+  assert.equal(scene.regionalOpening.end, 10);
   const zone = input.chapters.find((chapter) => chapter.control?.length).control[0];
   zone.status = 'occupied';
   assert.throws(() => buildScene(regional, input), /占领态势/);
@@ -181,9 +218,9 @@ test('closing casualty data gets a separate card and requires its source note', 
   };
   const input = { ...story, closing };
   const scene = buildScene(episode, input);
-  assert.equal(scene.end.t0, 116);
-  assert.equal(scene.end.messageAt, 122);
-  assert.equal(scene.duration, 128);
+  assert.equal(scene.end.t0, 119);
+  assert.equal(scene.end.messageAt, 125);
+  assert.equal(scene.duration, 131);
   assert.equal(scene.end.context, closing.context);
   delete closing.statsNote;
   assert.throws(() => buildScene(episode, input), /来源口径/);
