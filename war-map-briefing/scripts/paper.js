@@ -314,15 +314,9 @@ function drawGateTower(x, y, scale, form) {
 }
 
 function cityIconScale() { return K * (0.68 + 0.72 * E(CAM.zl, 9, 12.2)); }
-function cityIconHalf(p) { return (p.walled ? 36 : 30) * cityIconScale(); }
-function drawCityWall(x, y, scale, p) {
-  const rnd = mulberry32(1935 + Math.round(p.at[0] * 1000 + p.at[1] * 2500));
-  const n = 9, radius = 30 * scale, points = [];
-  for (let i = 0; i < n; i++) {
-    const a = i / n * Math.PI * 2 + 0.18;
-    const r = radius * (0.88 + (rnd() - 0.5) * 0.18);
-    points.push([x + Math.cos(a) * r, y + Math.sin(a) * r * 0.72]);
-  }
+function cityIconHalf() { return 36 * cityIconScale(); }
+function drawCityWall(x, y, scale) {
+  const points = [[-27, -19], [26, -20], [30, 17], [-30, 18]].map(([dx, dy]) => [x + dx * scale, y + dy * scale]);
   ctx.save();
   ctx.beginPath();
   points.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
@@ -334,13 +328,32 @@ function drawCityWall(x, y, scale, p) {
   ctx.setLineDash([4.6 * scale, 3.8 * scale]);
   ctx.strokeStyle = '#55483A'; ctx.lineWidth = 2.8 * scale; ctx.stroke();
   ctx.setLineDash([]);
-  for (const [px, py] of points) {
-    ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.1 * scale;
-    ctx.fillRect(px - 3.5 * scale, py - 7 * scale, 7 * scale, 7 * scale);
-    ctx.strokeRect(px - 3.5 * scale, py - 7 * scale, 7 * scale, 7 * scale);
-    ctx.fillStyle = '#6C5846';
-    for (let tooth = -1; tooth <= 1; tooth++) ctx.fillRect(px + (tooth * 2.4 - 0.7) * scale, py - 9 * scale, 1.4 * scale, 2 * scale);
+  for (let e = 0; e < 4; e++) {
+    const [ax, ay] = points[e], [bx, by] = points[(e + 1) % 4];
+    const count = Math.max(3, Math.round(Math.hypot(bx - ax, by - ay) / (9 * scale)));
+    for (let i = 1; i < count; i++) {
+      const t = i / count, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, s = 5.4 * scale;
+      ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.1 * scale;
+      ctx.fillRect(px - s / 2, py - s / 2, s, s);
+      ctx.strokeRect(px - s / 2, py - s / 2, s, s);
+    }
   }
+  for (const [px, py] of points) {
+    const s = 7.5 * scale;
+    ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.1 * scale;
+    ctx.fillRect(px - s / 2, py - s / 2, s, s);
+    ctx.strokeRect(px - s / 2, py - s / 2, s, s);
+  }
+  const [bl, br] = [points[3], points[2]];
+  const gx = (bl[0] + br[0]) / 2, gy = (bl[1] + br[1]) / 2;
+  ctx.fillStyle = '#5C4938';
+  ctx.beginPath();
+  ctx.moveTo(gx - 5 * scale, gy);
+  ctx.lineTo(gx - 5 * scale, gy - 5 * scale);
+  ctx.arc(gx, gy - 5 * scale, 5 * scale, Math.PI, 0);
+  ctx.lineTo(gx + 5 * scale, gy);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 function drawCityHouse(bx, baseY, w, h, roofColor) {
@@ -365,23 +378,21 @@ function drawCityHouse(bx, baseY, w, h, roofColor) {
   ctx.fillStyle = 'rgba(70,53,40,0.5)';
   ctx.fillRect(bx + w * 0.42, baseY - 4, 3.2, 4);
 }
-function drawCityCluster(x, y, scale, walled) {
+function drawCityCluster(x, y, scale) {
   ctx.save();
   ctx.translate(x, y - 1 * scale);
   ctx.scale(scale, scale);
   ctx.fillStyle = 'rgba(52,42,24,0.16)';
   ctx.beginPath(); ctx.ellipse(0, 11, 24, 6, 0, 0, Math.PI * 2); ctx.fill();
-  const houses = walled
-    ? [[-19, 9, 11, 11, '#8A4B39'], [-6, 11, 14, 15, '#7D4538'], [10, 9, 12, 12, '#8A4B39']]
-    : [[-17, 9, 11, 12, '#8A4B39'], [-3, 11, 14, 16, '#7D4538'], [13, 9, 11, 11, '#8A4B39']];
+  const houses = [[-19, 9, 11, 11, '#8A4B39'], [-6, 11, 14, 15, '#7D4538'], [10, 9, 12, 12, '#8A4B39']];
   for (const [bx, base, w, h, roof] of houses) drawCityHouse(bx, base, w, h, roof);
   ctx.restore();
 }
 function drawCityIcon(p, x, y) {
   const scale = cityIconScale();
   ctx.save();
-  if (p.walled === true) drawCityWall(x, y, scale, p);
-  drawCityCluster(x, y, scale, p.walled === true);
+  drawCityWall(x, y, scale);
+  drawCityCluster(x, y, scale);
   ctx.restore();
 }
 function drawAtlasCities() {

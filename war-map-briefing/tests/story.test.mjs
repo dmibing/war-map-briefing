@@ -223,19 +223,15 @@ test('enemy cooperation cards use enemy deployment wording', () => {
   assert.equal(flippedCards.find((card) => card.faction === 'blue').title, '作战协同');
 });
 
-test('command cards require school and courtesy for the top commanders', () => {
-  const missingSchool = structuredClone(story);
-  delete missingSchool.chapters[0].command[0].school;
-  assert.throws(() => buildScene(episode, missingSchool), /school/);
-  const missingCourtesy = structuredClone(story);
-  delete missingCourtesy.chapters[0].command[0].courtesy;
-  assert.throws(() => buildScene(episode, missingCourtesy), /courtesy/);
-  const missingOtherSchool = structuredClone(story);
-  delete missingOtherSchool.chapters.find((chapter) => chapter.title === '日军两路进逼').command.find((command) => command.leader === '三浦敏事').school;
-  assert.throws(() => buildScene(episode, missingOtherSchool), /school/);
+test('command cards show only commander name, formation and role', () => {
   const scene = buildScene(episode, story);
   const top = scene.elements.find((element) => element.type === 'card' && element.operation === 'command' && element.faction === 'red');
-  assert.deepEqual(top.lines.slice(0, 2), ['字 百川', '学校 日本陆军士官学校']);
+  assert.deepEqual(top.lines, ['国民政府第二战区', '司令长官，统筹晋北防御']);
+  assert.equal(top.school, undefined);
+  assert.equal(top.courtesy, undefined);
+  const extra = structuredClone(story);
+  extra.chapters[0].command[0].school = '日本陆军士官学校';
+  assert.throws(() => buildScene(episode, extra), /school/);
 });
 
 test('battle results require outcome and both sides of losses', () => {
@@ -270,12 +266,6 @@ test('continuing route segments must connect end to start', () => {
   arrows[0].route = '两路日军';
   arrows[1].route = '两路日军';
   assert.throws(() => buildScene(episode, input), /首尾相接/);
-});
-
-test('walled place flags must be boolean', () => {
-  const input = structuredClone(episode);
-  input.places[0].walled = 'yes';
-  assert.throws(() => buildScene(input, story), /walled/);
 });
 
 test('closing casualty data gets a separate card and requires its source note', () => {

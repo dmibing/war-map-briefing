@@ -91,8 +91,6 @@
       "command": [
         {
           "leader": "阎锡山",
-          "courtesy": "百川",
-          "school": "日本陆军士官学校",
           "formation": "国民政府第二战区",
           "role": "司令长官，统筹晋北防御",
           "faction": "red",
@@ -286,7 +284,6 @@
       "command": [
         {
           "leader": "板垣征四郎",
-          "school": "日本陆军士官学校、陆军大学校",
           "formation": "日军第5师团",
           "role": "师团长，指挥平型关方向",
           "faction": "blue",
@@ -298,7 +295,6 @@
         },
         {
           "leader": "三浦敏事",
-          "school": "日本陆军士官学校、陆军大学校",
           "formation": "日军第21旅团",
           "role": "由灵丘进攻平型关",
           "faction": "blue",
@@ -310,7 +306,6 @@
         },
         {
           "leader": "东条英机",
-          "school": "日本陆军士官学校、陆军大学校",
           "formation": "关东军察哈尔派遣兵团",
           "role": "从侧翼策应进攻",
           "faction": "blue",
@@ -440,8 +435,6 @@
       "command": [
         {
           "leader": "杨爱源",
-          "courtesy": "星如",
-          "school": "保定陆军军官学校",
           "formation": "第6集团军总司令",
           "role": "指挥第二战区右翼",
           "faction": "red",
@@ -543,8 +536,6 @@
       "command": [
         {
           "leader": "傅作义",
-          "courtesy": "宜生",
-          "school": "保定陆军军官学校",
           "formation": "第7集团军总司令",
           "role": "接任平型关前线指挥",
           "faction": "red",
@@ -646,7 +637,6 @@
       "command": [
         {
           "leader": "林彪、聂荣臻",
-          "school": "黄埔军校、比利时沙洛瓦劳动大学",
           "formation": "八路军第115师",
           "role": "师长、副师长指挥乔沟作战",
           "faction": "red",
@@ -899,8 +889,6 @@
       "command": [
         {
           "leader": "梁鉴堂",
-          "courtesy": "镜斋",
-          "school": "日本陆军士官学校",
           "formation": "第34军第203旅旅长",
           "role": "率部抗击茹越口方向日军",
           "faction": "red",

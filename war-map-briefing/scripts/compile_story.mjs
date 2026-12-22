@@ -100,7 +100,6 @@ function mapInput(episode) {
     const where = 'episode.places[' + i + ']';
     if (!isObject(place) || typeof place.name !== 'string' || !place.name.trim()) throw new Error(where + ' 需要地名');
     if (places.has(place.name)) throw new Error(where + ' 的地名「' + place.name + '」重复，无法按名称定位');
-    if (place.walled !== undefined && typeof place.walled !== 'boolean') throw new Error(where + '.walled 需为布尔值');
     places.set(place.name, point(place.at, where + '.at'));
   }
   return { point, placeNames: [...places.keys()] };
@@ -235,24 +234,15 @@ function operationalCue(input, location, chapter, point, role) {
   const card = { type: 'card', beat: input?.beat, faction: input?.faction, at: input?.at };
   choices(card.faction, location + '.faction', ['red', 'blue']);
   if (role === 'command') {
-    fields(input, location, ['beat', 'faction', 'at', 'leader', 'formation', 'role', 'courtesy', 'school']);
+    fields(input, location, ['beat', 'faction', 'at', 'leader', 'formation', 'role']);
     const title = displayText(input.leader, location + '.leader', 13);
     const formation = namedFormation(input.formation, location + '.formation', 14);
     const duty = displayText(input.role, location + '.role', 14);
-    const courtesy = input.courtesy === undefined ? undefined : displayText(input.courtesy, location + '.courtesy', 8);
-    const school = input.school === undefined ? undefined : displayText(input.school, location + '.school', 16);
     card.title = title;
     card.lines = [formation, duty];
     const compiled = compileMotif(card, location, chapter, point);
     compiled.operation = role;
-    if (courtesy !== undefined) compiled.courtesy = courtesy;
-    if (school !== undefined) compiled.school = school;
-    compiled.lines = [
-      ...(courtesy !== undefined ? ['字 ' + courtesy] : []),
-      ...(school !== undefined ? ['学校 ' + school] : []),
-      formation,
-      duty,
-    ];
+    compiled.lines = [formation, duty];
     return compiled;
   }
   fields(input, location, ['beat', 'faction', 'at', 'units']);
@@ -429,16 +419,12 @@ export function buildScene(episode, story) {
     if (strengthInput[faction] !== undefined) strength[faction] = displayText(strengthInput[faction], 'story.strength.' + faction, 11);
   }
   const factionColors = {};
-  const factionArmies = {};
   const legendItems = ['red', 'blue'].map((faction) => {
     const label = displayText(names[faction], 'story.legend.' + faction, 12);
     const inferred = armyFromName(label);
     const army = armies[faction] === undefined ? inferred : choices(armies[faction], 'story.armies.' + faction, Object.keys(ARMY_COLORS));
     if (inferred && inferred !== army) throw new Error('阵营名称「' + label + '」与 story.armies 冲突');
-    if (army) {
-      factionColors[faction] = ARMY_COLORS[army];
-      factionArmies[faction] = army;
-    }
+    if (army) factionColors[faction] = ARMY_COLORS[army];
     return { color: factionColors[faction] ?? FACTIONS[faction], label, ...(strength[faction] ? { strength: strength[faction] } : {}) };
   });
   if (legendItems[0].label === legendItems[1].label) throw new Error('story.legend 的两方名称需区分');
@@ -638,16 +624,11 @@ export function buildScene(episode, story) {
     if (first) topCommands[faction] = first;
   }
   if (atlas) {
-    for (const card of commandCards) {
-      if (!card.school) throw new Error('指挥官指挥卡必须填写 school（学校/军校）');
-    }
     for (const engagement of elements.filter((element) => element.type === 'engagement')) {
       for (const faction of ['red', 'blue']) {
         const top = topCommands[faction];
         if (!top) throw new Error('交战前须先用小卡片介绍双方最高将领');
         if (top.t0 >= engagement.t0) throw new Error('交战前须先介绍' + faction + '方最高将领：指挥卡必须在交战开始前出现');
-        if (!top.school) throw new Error('双方最高将领的指挥卡必须填写 school（学校/军校）');
-        if (factionArmies[faction] !== 'japanese' && !top.courtesy) throw new Error('中方最高将领的指挥卡必须填写 courtesy（字）');
       }
     }
   }
