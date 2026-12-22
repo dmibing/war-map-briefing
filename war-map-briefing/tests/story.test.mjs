@@ -38,6 +38,18 @@ test('cover copy and duration can be configured but stay bounded', () => {
   assert.throws(() => buildScene(episode, { ...story, cover: { style: 'youtube' } }), /不是输入字段/);
 });
 
+test('a city can use different styles across episodes without altering the place name', () => {
+  const input = structuredClone(episode);
+  const city = input.places.find((place) => place.cls === 'city');
+  assert.equal(buildScene(input, story).cityStyles[city.name], undefined);
+  city.cityStyle = 'walled';
+  assert.equal(buildScene(input, story).cityStyles[city.name], 'walled');
+  city.cityStyle = 'open';
+  assert.equal(buildScene(input, story).cityStyles[city.name], 'open');
+  city.cls = 'town';
+  assert.throws(() => buildScene(input, story), /cityStyle/);
+});
+
 test('each battle receives a built-in engagement within the chapter', () => {
   const scene = buildScene(episode, story);
   const battles = scene.timestamp.filter((chapter) => chapter.kind === 'battle');

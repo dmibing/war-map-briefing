@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 地理预处理：取高程 → 晕渲 + 等高线；整理河流、道路、地名 → <episode>/geo/geo.json
-// 用法: node prep_geo.mjs <episode_dir>   （读 episode.json 的 areas / riverSources / roads / places）
+// 用法: node prep_geo.mjs <episode_dir> [--woods-masks]
 // 只用 Node 内置模块；高程瓦片来自 AWS Terrain Tiles（terrarium，开放数据），首次下载后缓存到 geo/cache
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,6 +96,25 @@ function hillshade(elev, W, H, z, latMid, zf = 1.6) {
     }
   }
   return out;
+}
+
+function writeWoodSlope(outDir, area, { elev, W, H }, latMid) {
+  const mpp = 156543.03392 * Math.cos(latMid * Math.PI / 180) / 2 ** area.z;
+  const radius = Math.max(1, Math.round(100 / mpp));
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const north = Math.max(0, y - radius), south = Math.min(H - 1, y + radius);
+    for (let x = 0; x < W; x++) {
+      const west = Math.max(0, x - radius), east = Math.min(W - 1, x + radius);
+      const dx = (elev[y * W + east] - elev[y * W + west]) / ((east - west) * mpp);
+      const dy = (elev[south * W + x] - elev[north * W + x]) / ((south - north) * mpp);
+      const slope = Math.hypot(dx, dy);
+      out[y * W + x] = Math.round(255 * Math.max(0, Math.min(1, (slope - 0.07) / 0.32)));
+    }
+  }
+  const name = `woods_${area.id}.png`;
+  fs.writeFileSync(path.join(outDir, name), encodePNGGray(W, H, out));
+  return name;
 }
 
 export function contourLines(elev, W, H, level, minLen) {
@@ -275,6 +294,23 @@ async function main() {
   const outDir = path.join(epDir, 'geo');
   const cache = path.join(outDir, 'cache');
   fs.mkdirSync(outDir, { recursive: true });
+  const geoPath = path.join(outDir, 'geo.json');
+  if (process.argv.includes('--woods-masks')) {
+    const cached = JSON.parse(fs.readFileSync(geoPath, 'utf8'));
+    for (const area of cached.areas) {
+      if (area.woodSlope && fs.existsSync(path.join(outDir, area.woodSlope))) continue;
+      const source = ep.areas.find((entry) => entry.id === area.id);
+      if (!source || source.z !== area.z) throw new Error(`高程区域 ${area.id} 已变化，请重新生成地理数据`);
+      const grid = await mosaic(source, cache);
+      if (!area.px || Object.keys(grid.px).some((key) => grid.px[key] !== area.px[key])) {
+        throw new Error(`高程区域 ${area.id} 与缓存范围不一致，请重新生成地理数据`);
+      }
+      area.woodSlope = writeWoodSlope(outDir, source, grid, (source.bbox[1] + source.bbox[3]) / 2);
+    }
+    fs.writeFileSync(geoPath, JSON.stringify(cached));
+    console.log('已更新林地坡面数据');
+    return;
+  }
 
   const areas = [];
   for (const a of ep.areas) {
@@ -303,7 +339,8 @@ async function main() {
       console.log(`  等高线 ${a.id} step=${lv.step}m: ${lines.length} 条`);
     }
     const bb = [lonOf(px.x0, z), latOf(px.y0 + px.h, z), lonOf(px.x0 + px.w, z), latOf(px.y0, z)].map((v) => +v.toFixed(6));
-    areas.push({ id: a.id, z, px, bbox: bb, hillshade: name, elev: [+mn.toFixed(1), +mx.toFixed(1)], contours });
+    const woodSlope = ep.atlas?.woods?.length ? writeWoodSlope(outDir, a, { elev, W, H }, latMid) : undefined;
+    areas.push({ id: a.id, z, px, bbox: bb, hillshade: name, woodSlope, elev: [+mn.toFixed(1), +mx.toFixed(1)], contours });
     console.log(`区域 ${a.id} z=${z} ${W}x${H} 高程 ${mn.toFixed(0)}-${mx.toFixed(0)}m 用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   }
 
@@ -329,9 +366,8 @@ async function main() {
   }
 
   const geo = { areas, rivers, roads, places: ep.places || [] };
-  const p = path.join(outDir, 'geo.json');
-  fs.writeFileSync(p, JSON.stringify(geo));
-  console.log(`写出 ${p} ${(fs.statSync(p).size / 1e6).toFixed(1)} MB`);
+  fs.writeFileSync(geoPath, JSON.stringify(geo));
+  console.log(`写出 ${geoPath} ${(fs.statSync(geoPath).size / 1e6).toFixed(1)} MB`);
 }
 
 if (process.argv[1] && import.meta.url === new URL('file:///' + process.argv[1].replace(/\\/g, '/')).href) {

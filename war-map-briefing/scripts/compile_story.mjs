@@ -402,6 +402,12 @@ function compileRegionalOpening(episode, point, placeNames) {
 
 export function buildScene(episode, story) {
   const { point, placeNames } = mapInput(episode);
+  const cityStyles = Object.fromEntries((episode.places ?? []).flatMap((place, i) => {
+    if (place.cityStyle === undefined) return [];
+    const where = `episode.places[${i}].cityStyle`;
+    if (place.cls !== 'city') throw new Error(where + ' 仅用于 city 地点');
+    return [[place.name, choices(place.cityStyle, where, ['walled', 'open'])]];
+  }));
   fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters', 'cover', 'enemy', 'strength']);
   const regionalOpening = compileRegionalOpening(episode, point, placeNames);
   const version = choices(story.version ?? 1, 'story.version', [1, 2]);
@@ -713,7 +719,7 @@ export function buildScene(episode, story) {
   if (stats.length) Object.assign(end, { stats, statsNote, messageAt: contentEnd + 6 });
   return {
     id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + closingDuration,
-    geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, hudTopInset: HUD_TOP_INSET, watermark,
+    geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, hudTopInset: HUD_TOP_INSET, watermark, cityStyles,
     ...(atlas ? { atlas } : {}),
     ...(opening ? { regionalOpening: opening } : {}),
     ...(Object.keys(factionColors).length ? { factionColors } : {}),

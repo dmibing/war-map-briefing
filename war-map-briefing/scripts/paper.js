@@ -22,6 +22,7 @@ const ATLAS = {
 };
 
 let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null, REGIONAL_WATER = null;
+let RELIEF = null, WOOD_TEXTURES = [];
 let FRAME_BOXES = [];
 const BATTLE_FLAGS = new Map();
 
@@ -97,6 +98,19 @@ function clipOutTactical() {
   ctx.clip('evenodd');
 }
 function drawHillshade() {
+  if (cinematic()) {
+    const layer = RELIEF.getContext('2d');
+    layer.clearRect(0, 0, W, H);
+    for (const area of AREAS) {
+      if (inView(area.bbox)) layer.drawImage(area.relief ?? area.img, ...areaRect(area));
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.55 + 0.14 * E(CAM.zl, S.detailZoom - 1.8, S.detailZoom);
+    ctx.drawImage(RELIEF, 0, 0);
+    ctx.restore();
+    return;
+  }
   for (let pass = 0; pass < 2; pass++) {
     for (const a of AREAS) {
       const isBase = a === AREAS[0];
@@ -106,12 +120,26 @@ function drawHillshade() {
       if (isBase) clipOutTactical();
       ctx.globalCompositeOperation = 'multiply';
       ctx.globalAlpha = S.presentation === 'briefing' ? 0.17 + 0.24 * E(CAM.zl, S.detailZoom - 1.3, S.detailZoom) : 0.55;
-      if (cinematic()) ctx.globalAlpha = 0.27 + 0.24 * E(CAM.zl, S.detailZoom - 1.8, S.detailZoom);
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(a.img, r[0], r[1], r[2], r[3]);
       ctx.restore();
     }
   }
+}
+function featherRelief(image) {
+  const tile = document.createElement('canvas');
+  tile.width = image.naturalWidth; tile.height = image.naturalHeight;
+  const layer = tile.getContext('2d');
+  layer.drawImage(image, 0, 0);
+  layer.globalCompositeOperation = 'destination-in';
+  // 详图和底图先融合阴影，再一并叠到纸面，避免双重变暗和方形拼缝。
+  for (const [dx, dy] of [[tile.width, 0], [0, tile.height]]) {
+    const edge = layer.createLinearGradient(0, 0, dx, dy);
+    edge.addColorStop(0, 'transparent'); edge.addColorStop(0.13, 'white');
+    edge.addColorStop(0.87, 'white'); edge.addColorStop(1, 'transparent');
+    layer.fillStyle = edge; layer.fillRect(0, 0, tile.width, tile.height);
+  }
+  return tile;
 }
 function strokeLines(lines, cull) {
   const s = CAM.s, ox = CAM.cx - W / 2, oy = CAM.cy - H / 2;
@@ -134,14 +162,14 @@ function drawContours() {
       const isBase = a === AREAS[0];
       if ((pass === 0) !== isBase || !inView(a.bbox)) continue;
       ctx.save();
-      if (isBase) clipOutTactical();
+      if (isBase && !cinematic()) clipOutTactical();
       for (const g of a.groups) {
         if (CAM.zl < g.minZoom) continue;
         ctx.lineWidth = (g.index ? 1.6 : 1.0) * K; ctx.strokeStyle = g.index ? STYLE.contourIdx : STYLE.contour;
         if (S.presentation === 'briefing') ctx.globalAlpha = (g.index ? 0.28 : 0.08) + 0.52 * E(CAM.zl, S.detailZoom - 0.9, S.detailZoom);
         if (cinematic()) {
           ctx.strokeStyle = g.index ? '#766244' : '#91744D';
-          ctx.globalAlpha = (g.index ? 0.26 : 0.12) * easeOut(E(CAM.zl, g.minZoom, g.minZoom + 0.4));
+          ctx.globalAlpha = (g.index ? 0.20 : 0.075) * easeOut(E(CAM.zl, g.minZoom, g.minZoom + 0.4));
         }
         strokeLines(g.lines, true);
       }
@@ -316,84 +344,90 @@ function drawGateTower(x, y, scale, form) {
 
 function cityIconScale() { return K * (0.68 + 0.72 * E(CAM.zl, 9, 12.2)); }
 function cityIconHalf() { return 36 * cityIconScale(); }
-function drawCityWall(x, y, scale) {
-  const points = [[-27, -19], [26, -20], [30, 17], [-30, 18]].map(([dx, dy]) => [x + dx * scale, y + dy * scale]);
+const CITY_WALL = [[-29, -13], [-13, -19], [8, -19], [22, -16], [28, -5], [27, 8],
+  [22, 16], [5, 20], [-13, 20], [-25, 15], [-29, 4]];
+const CITY_ROOFS = [
+  [-17, -9, 11, 4.5, -0.20, '#736D62'], [-11, -13, 8.6, 3.7, -0.16, '#82786B'],
+  [-7, -7.2, 7.8, 4, -0.09, '#7E7468'], [-19, -3, 5.6, 3, -0.21, '#8B7D6B'],
+  [11, -11, 10.7, 4.6, 0.14, '#6D655B'], [16.5, -5.6, 8.4, 3.3, 0.20, '#82776A'],
+  [2.2, -7.5, 5.3, 3.5, 0.10, '#85796A'], [19, -1.6, 4.8, 2.6, 0.28, '#8D7E6B'],
+  [-16, 8.4, 10, 4.5, -0.21, '#786E63'], [-12, 13.1, 9.4, 3.5, -0.13, '#8A7E6E'],
+  [-4, 10.2, 6.4, 3.5, 0.06, '#7D7366'], [-3.2, 15.4, 5.5, 2.6, 0.03, '#918571'],
+  [13, 7.4, 9.2, 4.3, -0.21, '#796E63'], [18.4, 11.1, 5.1, 3.1, -0.20, '#8A7D6B'],
+  [11, 13.4, 4.9, 3, -0.14, '#8C7F6D'],
+];
+const OPEN_CITY_BLOCKS = [
+  [-21, -10, 12, 6, -0.29, '#877D70'], [-11, -17, 11, 6, -0.29, '#9C8F7E'],
+  [-8, -8, 9, 6, -0.18, '#756E65'], [4, -15, 9, 6, 0.10, '#9F8F7F'],
+  [15, -12, 12, 7, 0.18, '#776D63'], [24, -8, 7, 5, 0.25, '#948878'],
+  [-22, 0, 9, 5, -0.18, '#938777'], [-12, 2, 11, 6, -0.18, '#83786B'],
+  [3, -4, 12, 7, 0.12, '#766D62'], [18, -1, 12, 7, 0.12, '#9A8C7B'],
+  [27, 2, 6, 4, 0.14, '#A19685'], [-26, 9, 7, 4, -0.14, '#9D9181'],
+  [-16, 12, 12, 6, -0.12, '#7D7468'], [-5, 15, 8, 6, -0.10, '#9D8C7B'],
+  [4, 6, 9, 7, 0.12, '#928473'], [16, 10, 10, 7, 0.18, '#7D7266'],
+  [26, 12, 6, 4, 0.19, '#9C8C7C'], [8, 17, 9, 5, 0.18, '#8F8172'],
+];
+
+function drawCityRoof(x, y, w, h, angle, color) {
   ctx.save();
-  ctx.beginPath();
-  points.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(238,214,170,0.38)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(82,60,44,0.30)'; ctx.lineWidth = 8.5 * scale; ctx.stroke();
-  ctx.strokeStyle = '#AA8F6E'; ctx.lineWidth = 5.8 * scale; ctx.stroke();
-  ctx.setLineDash([4.6 * scale, 3.8 * scale]);
-  ctx.strokeStyle = '#55483A'; ctx.lineWidth = 2.8 * scale; ctx.stroke();
-  ctx.setLineDash([]);
-  for (let e = 0; e < 4; e++) {
-    const [ax, ay] = points[e], [bx, by] = points[(e + 1) % 4];
-    const count = Math.max(3, Math.round(Math.hypot(bx - ax, by - ay) / (9 * scale)));
-    for (let i = 1; i < count; i++) {
-      const t = i / count, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, s = 5.4 * scale;
-      ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.1 * scale;
-      ctx.fillRect(px - s / 2, py - s / 2, s, s);
-      ctx.strokeRect(px - s / 2, py - s / 2, s, s);
-    }
-  }
-  for (const [px, py] of points) {
-    const s = 7.5 * scale;
-    ctx.fillStyle = '#C6AA83'; ctx.strokeStyle = '#6C5846'; ctx.lineWidth = 1.1 * scale;
-    ctx.fillRect(px - s / 2, py - s / 2, s, s);
-    ctx.strokeRect(px - s / 2, py - s / 2, s, s);
-  }
-  const [bl, br] = [points[3], points[2]];
-  const gx = (bl[0] + br[0]) / 2, gy = (bl[1] + br[1]) / 2;
-  ctx.fillStyle = '#5C4938';
-  ctx.beginPath();
-  ctx.moveTo(gx - 5 * scale, gy);
-  ctx.lineTo(gx - 5 * scale, gy - 5 * scale);
-  ctx.arc(gx, gy - 5 * scale, 5 * scale, Math.PI, 0);
-  ctx.lineTo(gx + 5 * scale, gy);
-  ctx.closePath();
-  ctx.fill();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = 'rgba(60,46,31,.15)';
+  ctx.fillRect(-w / 2 + 0.6, -h / 2 + 0.9, w, h);
+  ctx.fillStyle = color;
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.fillStyle = 'rgba(244,234,214,.25)';
+  ctx.fillRect(-w / 2, -h / 2, w, h / 2);
+  ctx.strokeStyle = '#5F564B';
+  ctx.lineWidth = 0.36;
+  ctx.strokeRect(-w / 2, -h / 2, w, h);
+  atlasPath([[-w / 2, 0], [w / 2, 0]]);
+  ctx.strokeStyle = '#524C43';
+  ctx.lineWidth = 0.45;
+  ctx.stroke();
   ctx.restore();
 }
-function drawCityHouse(bx, baseY, w, h, roofColor) {
-  const top = baseY - h;
-  ctx.fillStyle = '#CDB693';
-  ctx.strokeStyle = '#5A4939';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.rect(bx, top, w, h);
-  ctx.fill(); ctx.stroke();
-  ctx.fillStyle = roofColor;
-  ctx.strokeStyle = '#3F3328';
-  ctx.lineWidth = 1.35;
-  ctx.beginPath();
-  ctx.moveTo(bx - 2, top);
-  ctx.lineTo(bx + w / 2, top - Math.max(5, h * 0.52));
-  ctx.lineTo(bx + w + 2, top);
-  ctx.closePath();
-  ctx.fill(); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,244,215,0.72)';
-  for (let i = 0; i < 2; i++) ctx.fillRect(bx + w * (0.28 + i * 0.32) - 1.4, top + h * 0.48, 2.8, 3.2);
-  ctx.fillStyle = 'rgba(70,53,40,0.5)';
-  ctx.fillRect(bx + w * 0.42, baseY - 4, 3.2, 4);
-}
-function drawCityCluster(x, y, scale) {
-  ctx.save();
-  ctx.translate(x, y - 1 * scale);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = 'rgba(52,42,24,0.16)';
-  ctx.beginPath(); ctx.ellipse(0, 11, 24, 6, 0, 0, Math.PI * 2); ctx.fill();
-  const houses = [[-19, 9, 11, 11, '#8A4B39'], [-6, 11, 14, 15, '#7D4538'], [10, 9, 12, 12, '#8A4B39']];
-  for (const [bx, base, w, h, roof] of houses) drawCityHouse(bx, base, w, h, roof);
-  ctx.restore();
-}
-function drawCityIcon(p, x, y) {
+
+function drawCityIcon(place, x, y) {
   const scale = cityIconScale();
   ctx.save();
-  drawCityWall(x, y, scale);
-  drawCityCluster(x, y, scale);
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  if (place.cityStyle !== 'walled') {
+    for (const block of OPEN_CITY_BLOCKS) drawCityRoof(...block);
+    ctx.restore();
+    return;
+  }
+
+  // 城郭使用固定的俯视图例，避免地图缩放时改变建筑与街巷的相对位置。
+  atlasPath(CITY_WALL);
+  ctx.closePath();
+  ctx.fillStyle = '#E1D2B6';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(81,68,52,.16)';
+  ctx.lineWidth = 4.3;
+  ctx.stroke();
+  ctx.strokeStyle = '#8A7964';
+  ctx.lineWidth = 2.1;
+  ctx.stroke();
+  ctx.strokeStyle = '#CABA9D';
+  ctx.lineWidth = 0.62;
+  ctx.stroke();
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  atlasPath([[-27, 5], [-19, 3], [-11, 3], [-4, 1], [6, -1], [15, 0], [25, 3]]);
+  ctx.strokeStyle = '#F1E6D1';
+  ctx.lineWidth = 1.55;
+  ctx.stroke();
+  atlasPath([[-4, 1], [-2, 7], [4, 11], [6, 18]]);
+  ctx.strokeStyle = '#ECDFC4';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  atlasPath([[6, -1], [8, -5], [7, -10]]);
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  for (const roof of CITY_ROOFS) drawCityRoof(...roof);
   ctx.restore();
 }
 function atlasFlagBox(x, y) {
@@ -432,46 +466,87 @@ function drawFlag(f, t) {
   ctx.beginPath(); ctx.arc(x, y, 4.2 * K, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.restore();
 }
-function drawAtlasCities() {
+function drawAtlasCities(t) {
+  const opening = S.regionalOpening;
   for (const p of PLACES) {
     if (p.cls !== 'city') continue;
+    if (opening && t < opening.end && opening.labels.includes(p.name)) continue;
     if (CAM.zl < (p.minZoom || 0)) continue;
     const [x, y] = P(...p.at);
     if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
-    const half = cityIconHalf(p);
-    FRAME_BOXES.push({ x: x - half, y: y - 42 * cityIconScale(), w: half * 2, h: 60 * cityIconScale() });
+    const half = cityIconHalf(), height = 24 * cityIconScale();
+    FRAME_BOXES.push({ x: x - half, y: y - height, w: half * 2, h: height * 2 });
     drawCityIcon(p, x, y);
   }
 }
-function drawAtlasTerrain() {
+function makeWoodsTexture(woods, index, slopes) {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 192;
+  const layer = tile.getContext('2d');
+  const rnd = mulberry32(1981 + index);
+  const points = Array.from({ length: 7 }, () => {
+    const angle = rnd() * Math.PI * 2, distance = Math.sqrt(rnd()) * 45;
+    return [96 + Math.cos(angle) * distance, 96 + Math.sin(angle) * distance, 30 + rnd() * 18];
+  });
+  for (const [x, y, r] of points) {
+    const canopy = layer.createRadialGradient(x, y, r * 0.12, x, y, r);
+    canopy.addColorStop(0, 'rgba(69,87,54,0.26)');
+    canopy.addColorStop(0.58, 'rgba(91,111,68,0.18)');
+    canopy.addColorStop(1, 'rgba(91,111,68,0)');
+    layer.fillStyle = canopy;
+    layer.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 300; i++) {
+    const [x, y, r] = points[i % points.length];
+    const angle = rnd() * Math.PI * 2, distance = Math.sqrt(rnd()) * r * 0.78;
+    const size = 0.7 + rnd() * 2.0;
+    layer.fillStyle = i % 4 ? 'rgba(55,76,43,0.22)' : 'rgba(205,207,148,0.24)';
+    layer.beginPath();
+    layer.arc(x + Math.cos(angle) * distance, y + Math.sin(angle) * distance, size, 0, Math.PI * 2);
+    layer.fill();
+  }
+  if (slopes.length) {
+    const size = tile.width, pixels = layer.getImageData(0, 0, size, size);
+    const [centerX, centerY] = merc(...woods.at, 0);
+    const radius = woods.radiusKm * 1000 * 256 / (40075017 * Math.cos(woods.at[1] * Math.PI / 180));
+    for (let y = 0; y < size; y++) {
+      const wy = centerY + (2 * (y + 0.5) / size - 1) * radius;
+      for (let x = 0; x < size; x++) {
+        const wx = centerX + (2 * (x + 0.5) / size - 1) * radius;
+        const slope = slopes.find((area) => wx >= area.left && wx < area.right && wy >= area.top && wy < area.bottom);
+        if (!slope) continue;
+        const sx = Math.floor((wx - slope.left) * slope.width / (slope.right - slope.left));
+        const sy = Math.floor((wy - slope.top) * slope.height / (slope.bottom - slope.top));
+        // 坡度只调节示意林地的覆盖，未配置林地的区域不生成植被。
+        const value = slope.data[(sy * slope.width + sx) * 4] / 255;
+        pixels.data[(y * size + x) * 4 + 3] *= 0.12 + value * 0.88;
+      }
+    }
+    layer.putImageData(pixels, 0, 0);
+  }
+  return tile;
+}
+
+function drawAtlasWoods() {
   if (!S.atlas) return;
   ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.60 + 0.28 * E(CAM.zl, 9.8, 12.1);
+  ctx.imageSmoothingQuality = 'high';
   for (const [index, woods] of S.atlas.woods.entries()) {
     const [x, y] = P(...woods.at);
     const lat = woods.at[1] * Math.PI / 180;
     const r = woods.radiusKm * 1000 * CAM.s / (40075017 * Math.cos(lat));
     if (r < 7 * K || x + r < 0 || x - r > W || y + r < 0 || y - r > H) continue;
-    ctx.fillStyle = 'rgba(105,121,88,0.10)';
-    ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.60, 0.25, 0, 2 * Math.PI); ctx.fill();
-    const rnd = mulberry32(1981 + index);
-    const count = Math.min(48, Math.round(r / K * 0.63));
-    for (let i = 0; i < count; i++) {
-      const angle = rnd() * Math.PI * 2, dist = Math.sqrt(rnd()) * 0.97;
-      const cx = x + Math.cos(angle) * r * dist, cy = y + Math.sin(angle) * r * dist * 0.63;
-      const height = (7 + rnd() * 7) * K;
-      ctx.fillStyle = 'rgba(106,101,70,0.20)';
-      ctx.fillRect(cx - 0.7 * K, cy - height * 0.32, 1.4 * K, height * 0.45);
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(93,107,73,0.64)' : 'rgba(64,94,72,0.48)';
-      ctx.beginPath(); ctx.moveTo(cx, cy - height);
-      ctx.lineTo(cx + height * 0.29, cy - height * 0.2);
-      ctx.lineTo(cx - height * 0.29, cy - height * 0.2); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(64,86,66,0.22)';
-      ctx.beginPath(); ctx.moveTo(cx, cy - height * 0.80);
-      ctx.lineTo(cx + height * 0.34, cy - height * 0.04); ctx.lineTo(cx, cy - height * 0.08); ctx.fill();
-    }
+    ctx.drawImage(WOOD_TEXTURES[index], x - r, y - r, r * 2, r * 2);
   }
+  ctx.restore();
+}
+
+function drawAtlasTerrain() {
+  if (!S.atlas) return;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   for (const railway of S.atlas.railways) {
     const points = railway.path.map((at) => P(...at));
     const { tip } = pathAt(railway.path, 0.61);
@@ -561,11 +636,13 @@ function drawRegionalLabels(t) {
     const place = PLACES.find((p) => p.name === name);
     const [x, y] = P(...place.at);
     if (x < 48 * K || x > W - 48 * K || y < 370 * K || y > H - 500 * K) continue;
-    const isWater = place.cls === 'river';
+    const isWater = place.cls === 'river', isCity = place.cls === 'city';
     const focus = name === opening.labels[0];
     const isRight = x > W * 0.77;
-    const dx = isRight ? -18 : 18;
-    if (!isWater) {
+    const dx = (isRight ? -1 : 1) * (isCity ? cityIconHalf() / K + 10 : 18);
+    if (isCity) {
+      ctx.save(); ctx.globalAlpha = 1; drawCityIcon(place, x, y); ctx.restore();
+    } else if (!isWater) {
       ctx.beginPath();
       ctx.arc(x, y, (focus ? 8 : 4) * K, 0, Math.PI * 2);
       ctx.fillStyle = focus ? '#9D392F' : ATLAS.ink;
@@ -602,7 +679,7 @@ function layoutAtlasPlaces(t) {
       return ctx.measureText(value).width;
     }));
     const gate = gateByName.get(p.name);
-    const iconHalf = p.cls === 'city' ? cityIconHalf(p) : gate ? 42 * K * (0.72 + 1.04 * E(CAM.zl, 10, 12.7)) : 0;
+    const iconHalf = p.cls === 'city' ? cityIconHalf() : gate ? 42 * K * (0.72 + 1.04 * E(CAM.zl, 10, 12.7)) : 0;
     const pad = 16 * K + (iconHalf ? iconHalf + 8 * K : 0);
     const water = p.cls === 'river';
     const preferredSide = water ? 0 : (x + pad + width + 84 * K > W ? -1 : 1);
@@ -658,21 +735,24 @@ function drawAtlasPlaces(labels, t) {
     ctx.restore();
   }
 }
-function drawPlaces() {
+function drawPlaces(t) {
   const placed = [];
+  const opening = S.regionalOpening;
   for (const p of PLACES) {
+    if (opening && t < opening.end && opening.labels.includes(p.name)) continue;
     if (CAM.zl < (p.minZoom || 0)) continue;
     const [x, y] = P(p.at[0], p.at[1]);
     if (x < -80 || x > W + 80 || y < -40 || y > H + 40) continue;
-    const st = PL[p.cls] || PL.town;
-    const fs = st.size * K * (p.cls === 'city' ? clamp(1 + (CAM.zl - 9) * 0.06, 0.85, 1.25) : 1);
+    const st = PL[p.cls] || PL.town, isCity = p.cls === 'city';
+    const fs = st.size * K * (isCity ? clamp(1 + (CAM.zl - 9) * 0.06, 0.85, 1.25) : 1);
     ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
     const tw = ctx.measureText(p.name).width;
-    const rx = x + (st.r + 6) * K, ry = y - fs * 0.62;
+    const rx = x + (isCity ? cityIconHalf() : st.r * K) + 6 * K, ry = y - fs * 0.62;
     const box = [rx - 4, ry - 4, rx + tw + 4, ry + fs * 1.24 + 4];
     if (placed.some((b) => !(b[2] < box[0] || b[0] > box[2] || b[3] < box[1] || b[1] > box[3]))) continue;
     placed.push(box);
-    if (st.r) { ctx.fillStyle = STYLE.halo; ctx.beginPath(); ctx.arc(x, y, (st.r + 2.5) * K, 0, 7); ctx.fill(); ctx.fillStyle = p.color || STYLE.ink; ctx.beginPath(); ctx.arc(x, y, st.r * K, 0, 7); ctx.fill(); }
+    if (isCity) drawCityIcon(p, x, y);
+    else if (st.r) { ctx.fillStyle = STYLE.halo; ctx.beginPath(); ctx.arc(x, y, (st.r + 2.5) * K, 0, 7); ctx.fill(); ctx.fillStyle = p.color || STYLE.ink; ctx.beginPath(); ctx.arc(x, y, st.r * K, 0, 7); ctx.fill(); }
     text(p.name, rx, y, { size: fs / K, color: p.color || STYLE.ink, haloW: 6 });
     if (p.note) text(p.note, rx, y + fs * 1.1, { size: 18, weight: 500, color: 'rgba(22,24,28,0.6)', haloW: 4 });
   }
@@ -2236,7 +2316,7 @@ window.renderFrame = (t) => {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   FRAME_BOXES = [];
   drawPaper(); drawHillshade(); drawContours();
-  if (cinematic()) drawGraticule();
+  if (cinematic()) { drawAtlasWoods(); drawGraticule(); }
   drawRegionalWater(); drawRivers(); drawRoads(); drawGround(t);
   const controlLabels = cinematic() ? drawAtlasControlZones(t) : [];
   let placeLabels = [];
@@ -2253,7 +2333,7 @@ window.renderFrame = (t) => {
       FRAME_BOXES.push(atlasFlagBox(fx, fy));
     }
     placeLabels = layoutAtlasPlaces(t);
-  } else drawPlaces();
+  } else drawPlaces(t);
   drawRegionalLabels(t);
   const sh = shakeAt(t);
   ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
@@ -2358,7 +2438,33 @@ window.encoderFinish = async () => { await ENC.enc.flush(); ENC.enc.close(); ret
     return { ...a, img, groups };
   }));
   AREAS.sort((p, q) => p.z - q.z);
-  PLACES = GEO.places || [];
+  if (cinematic()) {
+    RELIEF = document.createElement('canvas');
+    RELIEF.width = W; RELIEF.height = H;
+    RELIEF.getContext('2d').imageSmoothingQuality = 'high';
+    for (const area of AREAS.slice(1)) area.relief = featherRelief(area.img);
+    const woods = S.atlas?.woods || [];
+    if (woods.length) {
+      const slopeAreas = AREAS.filter((area) => area.woodSlope).reverse();
+      const slopes = await Promise.all(slopeAreas.map(async (area) => {
+        const image = new Image();
+        image.src = new URL(area.woodSlope, geoUrl).href;
+        await image.decode();
+        const tile = document.createElement('canvas');
+        tile.width = image.naturalWidth; tile.height = image.naturalHeight;
+        const layer = tile.getContext('2d');
+        layer.drawImage(image, 0, 0);
+        const [left, top] = merc(area.bbox[0], area.bbox[3], 0);
+        const [right, bottom] = merc(area.bbox[2], area.bbox[1], 0);
+        return { left, top, right, bottom, width: tile.width, height: tile.height,
+          data: layer.getImageData(0, 0, tile.width, tile.height).data };
+      }));
+      WOOD_TEXTURES = woods.map((patch, index) => makeWoodsTexture(patch, index, slopes));
+    }
+  }
+  PLACES = (GEO.places || []).map((place) => ({
+    ...place, cityStyle: S.cityStyles ? S.cityStyles[place.name] : place.cityStyle,
+  }));
   await document.fonts.load('700 40px "Noto Sans SC"', '沙盘推演');
   await document.fonts.load('900 40px "Noto Sans SC"', '沙盘推演');
   TEX = makeTexture();

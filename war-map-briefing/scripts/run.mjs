@@ -27,7 +27,15 @@ const step = (name, argv) => {
 if (hasStory) step('编译章节', ['compile_story.mjs', epDir]);
 const scene = JSON.parse(fs.readFileSync(scenePath, 'utf8'));
 step('环境自检', ['doctor.mjs']);
-if (args.includes('--force-geo') || !fs.existsSync(path.join(epDir, scene.geo || 'geo/geo.json'))) step('地理预处理', ['prep_geo.mjs', epDir]);
+const geoPath = path.join(epDir, scene.geo || 'geo/geo.json');
+if (args.includes('--force-geo') || !fs.existsSync(geoPath)) {
+  step('地理预处理', ['prep_geo.mjs', epDir]);
+} else if (hasStory && scene.atlas?.woods?.length) {
+  const geo = JSON.parse(fs.readFileSync(geoPath, 'utf8'));
+  if (geo.areas.some((area) => !area.woodSlope || !fs.existsSync(path.join(path.dirname(geoPath), area.woodSlope)))) {
+    step('生成林地坡面', ['prep_geo.mjs', epDir, '--woods-masks']);
+  }
+}
 step('场景自检', ['lint_scene.mjs', epDir]);
 const cinematic = scene.presentation === 'cinematic';
 const chapters = cinematic || scene.presentation === 'briefing' ? scene.timestamp : [];
