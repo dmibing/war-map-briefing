@@ -81,7 +81,7 @@
 | captions | array | 字幕，见下 |
 | elements | array | 地图元素，见下 |
 | explosions | array | 爆炸：`{ t, at: [经度, 纬度], scale?, seed?, shake?, kind?, smoke?, wind?, linger? }`。冲击波、火球、火星、随风烟柱加地面焦痕，烟柱约 5 秒、焦痕约 6 秒；`kind: "fire"` 火球更久；`smoke` 是烟量倍数；`wind` 是每秒像素风向；`linger` 是总时长 |
-| end | object | 结尾压暗与数字卡：`{ t0, dim?, y?, stats?: [{ label, value, color }], line?, lineSize?, sub? }` |
+| end | object | 结语与数字卡：`{ t0, y?, stats?: [{ label, value, color }], line?, lineSize?, sub? }` |
 
 ### camera
 

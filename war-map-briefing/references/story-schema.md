@@ -135,7 +135,9 @@
 
 ## 片尾伤亡与结束语
 
-需要展示双方伤亡时，在 `closing.stats` 填写两条 `{label, value}`，用 `closing.statsNote` 标明统计来源和口径。准确区分军队伤亡、阵亡和民众伤亡，按史实规范在 `sources.md` 记录出处和分歧。有可核实数据时引擎先展示 6 秒伤亡卡，再展示 6 秒结束语。双方都填「伤亡未详」等明确的待考值时，改用单张 6 秒结束卡，并保留 `statsNote`。`closing.line` 与 `closing.sub` 简洁交代战果和结局，`closing.context` 按需填写。
+中国战史题材的 `closing.stats`、`engagement.losses` 和字幕使用可核实的中国统计，`closing.statsNote` 标明中国来源与统计范围。只有一方有可用数据时，保留该方数字，另一方填写「伤亡未详」。不同口径的详情记入 `sources.md`。
+
+需要展示双方伤亡时，在 `closing.stats` 填写两条 `{label, value}`，用 `closing.statsNote` 标明统计来源和口径。准确区分军队伤亡、阵亡和民众伤亡，按史实规范在 `sources.md` 记录出处和分歧。有可核实数据时引擎先展示 6 秒伤亡卡，再展示 6 秒结束语。双方都填「伤亡未详」等明确的待考值时，改用单张 6 秒结束卡，并保留 `statsNote`。`closing.line` 与 `closing.sub` 简洁交代战果和结局，`closing.context` 按需填写。平型关样例只填写结语，使用默认 4 秒的浅色结语卡。各类片尾卡画面均保留地图原有亮度。
 
 ## 地图元素
 

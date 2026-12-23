@@ -2185,9 +2185,10 @@ function drawAtlasFooter() {
   ctx.lineTo(fx, fy); ctx.lineTo(fx, fy - 6 * K); ctx.stroke();
   atlasText(meters >= 1000 ? (meters / 1000) + ' km' : meters + ' m', 1020, cy - 13, 17, 124, { align: 'right', color: ATLAS.light });
 }
-function drawLightEnding(e, t) {
+function drawAtlasEnd(e, t) {
+  if (!e || t < e.t0) return;
   const statsPhase = !e.summaryOnly && t < e.messageAt;
-  const start = statsPhase || e.summaryOnly ? e.t0 : e.messageAt;
+  const start = statsPhase || e.summaryOnly ? e.t0 : (e.messageAt ?? e.t0);
   const cx = W / K / 2;
   const top = 660;
   const ink = '#252B27';
@@ -2212,7 +2213,7 @@ function drawLightEnding(e, t) {
     }
     atlasText(e.statsNote, cx, top + 403, 26, 806, { align: 'center', color: secondary });
   } else {
-    atlasText(e.line, cx, top + 92, 64, 810, { align: 'center', color: ink });
+    atlasText(e.line || S.title, cx, top + 92, 64, 810, { align: 'center', color: ink });
     if (e.context) atlasText(e.context, cx, top + 192, 38, 810, { align: 'center', color: secondary });
     if (e.sub) atlasText(e.sub, cx, top + (e.context ? 260 : 192), 36, 810, { align: 'center', color: secondary });
     if (e.summaryOnly) atlasText(e.statsNote, cx, top + 337, 27, 806, { align: 'center', color: secondary });
@@ -2220,29 +2221,6 @@ function drawLightEnding(e, t) {
   ctx.restore();
 }
 
-function drawAtlasEnd(e, t) {
-  if (!e || t < e.t0) return;
-  if (e.summaryOnly || e.messageAt !== undefined) {
-    drawLightEnding(e, t);
-    return;
-  }
-  const opacity = easeOut(E(t, e.t0, e.t0 + 0.76));
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  const cx = W / K / 2;
-  const y = e.y || 790;
-  ctx.fillStyle = ATLAS.accent;
-  ctx.fillRect(cx * K - 48 * K, (y - 83) * K, 96 * K, 2 * K);
-  atlasText(e.line || S.title, cx, y, Math.min(88, e.lineSize || 76), 878, { align: 'center' });
-  if (e.context) atlasText(e.context, cx, y + 118, 42, 860, { align: 'center', color: ATLAS.secondary });
-  if (e.sub) atlasText(e.sub, cx, y + (e.context ? 205 : 84), e.context ? 35 : 30, 890, { align: 'center', color: ATLAS.secondary });
-  for (const [i, item] of (e.stats || []).entries()) {
-    const baseline = y + 168 + i * 54;
-    atlasText(item.label, 158, baseline, 25, 327, { color: ATLAS.secondary });
-    atlasText(item.value, 922, baseline, 34, 341, { align: 'right', color: ATLAS.accent });
-  }
-  ctx.restore();
-}
 function drawCover(t) {
   const c = S.cover;
   if (!c) return;
@@ -2386,9 +2364,6 @@ function drawHUD(t) {
   const e = S.end;
   if (e && t >= e.t0) {
     const u = easeIO(E(t, e.t0, e.t0 + 0.9));
-    if (S.presentation !== 'briefing') {
-      ctx.fillStyle = 'rgba(10,12,16,' + (e.dim ?? 0.74) * u + ')'; ctx.fillRect(0, 0, W, H);
-    }
     let y = (e.y || 760) * K;
     if (e.stats) {
       const pw = 720 * K, ph = 40 * K + e.stats.length * 76 * K, px = (W - pw) / 2, py = y;
@@ -2405,8 +2380,8 @@ function drawHUD(t) {
       ctx.restore();
       y += ph + 90 * K;
     }
-    if (e.line) { ctx.save(); ctx.globalAlpha = u; text(e.line, W / 2, y, { size: e.lineSize || 58, weight: 900, align: 'center', color: '#fff', halo: null }); ctx.restore(); }
-    if (e.sub) { ctx.save(); ctx.globalAlpha = u * 0.8; text(e.sub, W / 2, y + 90 * K, { size: 26, weight: 500, align: 'center', color: 'rgba(255,255,255,0.8)', halo: null }); ctx.restore(); }
+    if (e.line) { ctx.save(); ctx.globalAlpha = u; text(e.line, W / 2, y, { size: e.lineSize || 58, weight: 900, align: 'center' }); ctx.restore(); }
+    if (e.sub) { ctx.save(); ctx.globalAlpha = u * 0.8; text(e.sub, W / 2, y + 90 * K, { size: 26, weight: 500, align: 'center' }); ctx.restore(); }
   }
 }
 
@@ -2451,11 +2426,6 @@ window.renderFrame = (t, layoutOnly = false) => {
   drawElements(t, routes, false);
   drawAtlasPlaces(placeLabels, t);
   drawAtlasControlLabels(controlLabels);
-  if ((cinematic() || S.presentation === 'briefing') && S.end && !S.end.summaryOnly && S.end.messageAt === undefined && t >= S.end.t0) {
-    const dim = (cinematic() ? 0.86 : (S.end.dim ?? 0.74)) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
-    ctx.fillStyle = cinematic() ? 'rgba(32,38,33,' + dim + ')' : 'rgba(10,12,16,' + dim + ')';
-    ctx.fillRect(0, 0, W, H);
-  }
   const cover = S.cover;
   const hudVisible = !cover || t >= cover.t1 - 0.55;
   if (hudVisible) {

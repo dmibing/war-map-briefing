@@ -765,7 +765,7 @@ export function buildScene(episode, story) {
     for (const unit of firstUnits) counts[unit.faction]++;
     if (counts.red < 2 || counts.blue < 2) throw new Error('完整战役首章需要双方各至少两个 unit 兵力部署标记');
   }
-  const end = { t0: contentEnd, dim: 0.68, y: 760, line: closingLine, lineSize: 84 };
+  const end = { t0: contentEnd, line: closingLine };
   if (closingSub !== undefined) end.sub = closingSub;
   if (closingContext !== undefined) end.context = closingContext;
   if (summaryOnly) Object.assign(end, { summaryOnly, statsNote });
