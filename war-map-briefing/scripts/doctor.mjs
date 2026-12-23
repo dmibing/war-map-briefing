@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// 环境自检：Node 版本、浏览器、内置字体、WebCodecs H.264 编码器、高程数据源（ffmpeg 仅作兜底，可缺省）
+// 环境自检：浏览器负责 Canvas 绘制，FFmpeg 优先编码，WebCodecs 备用。
 // 用法: node doctor.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, findBrowser } from './lib/cdp.mjs';
 import { serve } from './lib/serve.mjs';
+import { findFfmpeg } from './lib/ffmpeg.mjs';
 
 const engineDir = path.dirname(fileURLToPath(import.meta.url));
 const rows = [];
@@ -20,7 +21,9 @@ catch (e) { add(false, '浏览器（Chrome / Edge）', e.message); }
 const font = path.join(engineDir, 'fonts', 'NotoSansSC-Bold.otf');
 add(fs.existsSync(font), '内置中文字体', font);
 
-if (exe) {
+const ffmpeg = await findFfmpeg();
+add(Boolean(ffmpeg), 'FFmpeg H.264 编码器', ffmpeg || '未找到 libx264，将检查 WebCodecs', false);
+if (exe && !ffmpeg) {
   const srv = await serve({ engineDir, epDir: engineDir });
   const b = await launch({ width: 640, height: 360 });
   try {
@@ -32,7 +35,7 @@ if (exe) {
       }
       return { ok: false, reason: '没有可用的 H.264 编码配置' };
     })()`, true);
-    add(r.ok, 'WebCodecs H.264 编码器', r.ok ? r.codec + '（成片直出，不依赖 ffmpeg）' : r.reason + '；需改用 render.mjs + ffmpeg 兜底');
+    add(r.ok, 'WebCodecs H.264 编码器', r.ok ? r.codec + '（备用）' : r.reason);
   } catch (e) { add(false, 'WebCodecs H.264 编码器', String(e && e.message || e)); }
   finally { await b.close(); srv.close(); }
 }
@@ -41,9 +44,6 @@ try {
   const r = await fetch('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/838/430.png', { method: 'HEAD' });
   add(r.ok, '高程瓦片源（AWS Terrain Tiles）', 'HTTP ' + r.status, false);
 } catch (e) { add(false, '高程瓦片源（AWS Terrain Tiles）', '连不上：' + (e && e.message || e) + '（已有 geo/cache 的单集不受影响）', false); }
-
-const ff = process.env.FFMPEG || null;
-add(true, 'ffmpeg（可选兜底）', ff || '未设置 FFMPEG；只有 WebCodecs 不可用时才需要', false);
 
 for (const r of rows) console.log((r.ok ? '  通过  ' : r.fatal ? '  失败  ' : '  警告  ') + r.name + '：' + r.detail);
 const bad = rows.filter((r) => !r.ok && r.fatal);

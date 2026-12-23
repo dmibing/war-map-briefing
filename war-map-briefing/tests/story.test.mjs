@@ -333,3 +333,24 @@ test('closing casualty data gets a separate card and requires its source note', 
   delete closing.statsNote;
   assert.throws(() => buildScene(episode, input), /来源口径/);
 });
+
+test('an explicit subtitle date outside its chapter is reported', () => {
+  const input = structuredClone(story);
+  const chapter = input.chapters[0];
+  chapter.date = '1937年9月14日—16日';
+  chapter.captions[0] = ['15日进入战区', '21日转入下一阶段'];
+  const scene = buildScene(episode, input);
+  assert.ok(scene.warnings.some((warning) => warning.includes('21日')));
+  assert.ok(scene.warnings.every((warning) => !warning.includes('15日')));
+});
+
+test('two unknown casualty values are folded into one evidence-backed ending', () => {
+  const closing = { ...story.closing,
+    stats: [{ label: '中方', value: '伤亡未详' }, { label: '日方', value: '待考' }],
+    statsNote: '双方暂无可核对的同口径数据',
+  };
+  const scene = buildScene(episode, { ...story, closing });
+  assert.equal(scene.end.summaryOnly, true);
+  assert.equal(scene.end.statsNote, closing.statsNote);
+  assert.equal(scene.duration - scene.end.t0, 6);
+});

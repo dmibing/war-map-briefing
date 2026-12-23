@@ -15,7 +15,7 @@ node "war-map-briefing\scripts\run.mjs" "<单集目录>"
 
 ## 依赖与数据
 
-- Node ≥ 22 和 Chrome 或 Edge。WebCodecs 在浏览器内完成 H.264 编码。
+- Node ≥ 22 和 Chrome 或 Edge。Chrome 或 Edge 绘制 Canvas，FFmpeg 优先完成 H.264 编码。仓库附 Windows x64 压缩版 FFmpeg，首次使用自动解包到 `scripts/bin/`。其他平台可从技能目录的 `scripts/bin/ffmpeg`、`FFMPEG` 或 `PATH` 读取支持 `libx264` 的本机 FFmpeg。WebCodecs 为自动模式备用。 [FFmpeg 构建来源与许可](./war-map-briefing/scripts/vendor/ffmpeg/NOTICE.md)
 - 高程为 AWS Terrain Tiles。河道与地名来自 OpenStreetMap contributors，ODbL 1.0。
 - 字体 Noto Sans SC Bold，SIL OFL 1.1。参见 [字体授权](./war-map-briefing/scripts/fonts/LICENSE)。
 

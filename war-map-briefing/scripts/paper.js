@@ -1,6 +1,7 @@
 // paper.js — 纸质作战地图推演引擎（纯 Canvas 2D，零依赖）
 // 由 render.mjs 通过 CDP 驱动：window.renderFrame(t) 画一帧，window.grab() 返回 JPEG dataURL
 'use strict';
+import { annotationFree as noAnnotationOverlap, battleBox, battleBoxFits, planBattleCards } from './lib/battle-layout.mjs';
 const Q = new URLSearchParams(location.search);
 const W = +(Q.get('w') || 1080), H = +(Q.get('h') || 1920);
 const K = W / 1080;
@@ -25,6 +26,10 @@ let S, GEO, AREAS = [], PLACES = [], CAM = null, VB = null, TEX = null, REGIONAL
 let RELIEF = null, WOOD_TEXTURES = [];
 let FRAME_BOXES = [];
 const BATTLE_FLAGS = new Map();
+const BATTLE_PLANS = new Map();
+const BATTLE_CARD_SIZES = new Map();
+let battlePlanning = null;
+window.layoutWarnings = [];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const E = (t, a, b) => clamp((t - a) / ((b - a) || 1e-9), 0, 1);
@@ -342,10 +347,11 @@ function drawGateTower(x, y, scale, form) {
   ctx.restore();
 }
 
-function cityIconScale() { return K * (0.68 + 0.72 * E(CAM.zl, 9, 12.2)); }
-function cityIconHalf() { return 36 * cityIconScale(); }
-const CITY_WALL = [[-29, -13], [-13, -19], [8, -19], [22, -16], [28, -5], [27, 8],
-  [22, 16], [5, 20], [-13, 20], [-25, 15], [-29, 4]];
+function cityIconScale(place) {
+  return K * (0.68 + 0.72 * E(CAM.zl, 9, 12.2)) * (place.cityStyle === 'walled' ? 1.12 : 1);
+}
+function cityIconHalf(place) { return 36 * cityIconScale(place); }
+const CITY_WALL = [[-29, -17], [23, -22], [29, 17], [-23, 22]];
 const CITY_ROOFS = [
   [-17, -9, 11, 4.5, -0.20, '#736D62'], [-11, -13, 8.6, 3.7, -0.16, '#82786B'],
   [-7, -7.2, 7.8, 4, -0.09, '#7E7468'], [-19, -3, 5.6, 3, -0.21, '#8B7D6B'],
@@ -389,7 +395,7 @@ function drawCityRoof(x, y, w, h, angle, color) {
 }
 
 function drawCityIcon(place, x, y) {
-  const scale = cityIconScale();
+  const scale = cityIconScale(place);
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
@@ -448,13 +454,13 @@ function arrivalFlagPosition(f, protectedBoxes) {
   // 保留路线端点和方向，退让旗面；密集镜头无安全位置时留给后续镜头。
   return null;
 }
-function drawFlag(f, t, x, y) {
+function drawFlag(f, t, x, y, emphasis = 1) {
   const alpha = easeOut(E(t, f.t0, f.t0 + 0.28)) * (f.t1 ? 1 - E(t, f.t1 - 0.25, f.t1) : 1);
   if (alpha <= 0.01) return;
   const color = factionColor(f.faction);
   const wave = Math.sin((t - f.t0) * 2.8 + f.at[0] * 8) * 1.1 * K;
   ctx.save();
-  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.globalAlpha = clamp(alpha, 0, 1) * emphasis;
   ctx.fillStyle = 'rgba(52,42,24,0.18)';
   ctx.beginPath(); ctx.ellipse(x, y + 2 * K, 9 * K, 3.6 * K, 0, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#47382B'; ctx.lineWidth = 2.7 * K; ctx.lineCap = 'round';
@@ -487,7 +493,7 @@ function drawAtlasCities(t) {
     if (CAM.zl < (p.minZoom || 0)) continue;
     const [x, y] = P(...p.at);
     if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
-    const half = cityIconHalf(), height = 24 * cityIconScale();
+    const half = cityIconHalf(p), height = 24 * cityIconScale(p);
     FRAME_BOXES.push({ x: x - half, y: y - height, w: half * 2, h: height * 2 });
     drawCityIcon(p, x, y);
   }
@@ -652,7 +658,7 @@ function drawRegionalLabels(t) {
     const isWater = place.cls === 'river', isCity = place.cls === 'city';
     const focus = name === opening.labels[0];
     const isRight = x > W * 0.77;
-    const dx = (isRight ? -1 : 1) * (isCity ? cityIconHalf() / K + 10 : 18);
+    const dx = (isRight ? -1 : 1) * (isCity ? cityIconHalf(place) / K + 10 : 18);
     if (isCity) {
       ctx.save(); ctx.globalAlpha = 1; drawCityIcon(place, x, y); ctx.restore();
     } else if (!isWater) {
@@ -679,26 +685,30 @@ function layoutAtlasPlaces(t) {
   const labels = [];
   const gateByName = new Map((S.atlas?.gates || []).map((gate) => [gate.name, gate]));
   const rank = { city: 0, pass: 1, tactical: 2, town: 3, ferry: 4, river: 5 };
-  const ordered = [...PLACES].sort((a, b) => (rank[a.cls] ?? 6) - (rank[b.cls] ?? 6));
+  const cue = (S.elements || []).find((e) => e.type === 'engagement' && t >= e.t0 && t < e.t1);
+  const isFocus = (p) => cue && (p.name === cue.place || (!cue.place && p.at[0] === cue.at[0] && p.at[1] === cue.at[1]));
+  const priority = (p) => isFocus(p) ? -1 : (rank[p.cls] ?? 6);
+  const ordered = [...PLACES].sort((a, b) => priority(a) - priority(b));
   for (const p of ordered) {
-    if (CAM.zl < (p.minZoom || 0)) continue;
+    const focus = isFocus(p);
+    if (!focus && CAM.zl < (p.minZoom || 0)) continue;
     if (t < (S.regionalOpening?.end ?? 0) && S.regionalOpening.labels.includes(p.name)) continue;
     const [x, y] = P(...p.at);
     if (x < 56 * K || x > W - 56 * K || y < atlasY(244) * K || y > H - 500 * K) continue;
     const prominent = ['city', 'pass', 'tactical'].includes(p.cls);
-    const size = prominent ? 29 : 22;
+    const size = focus ? 33 : prominent ? 29 : 22;
     const width = Math.max(...[p.name, p.note].filter(Boolean).map((value) => {
       ctx.font = '700 ' + Math.round((value === p.name ? size : 16) * K) + 'px ' + FONT;
       return ctx.measureText(value).width;
     }));
     const gate = gateByName.get(p.name);
-    const iconHalf = p.cls === 'city' ? cityIconHalf() : gate ? 42 * K * (0.72 + 1.04 * E(CAM.zl, 10, 12.7)) : 0;
+    const iconHalf = p.cls === 'city' ? cityIconHalf(p) : gate ? 42 * K * (0.72 + 1.04 * E(CAM.zl, 10, 12.7)) : 0;
     const pad = 16 * K + (iconHalf ? iconHalf + 8 * K : 0);
     const water = p.cls === 'river';
     const preferredSide = water ? 0 : (x + pad + width + 84 * K > W ? -1 : 1);
     const sides = water ? [0] : [preferredSide, -preferredSide];
     let chosen = null;
-    for (const dyPx of [0, -24, 24, -44, 44]) {
+    for (const dyPx of focus ? [0, -28, 28, -52, 52, -80, 80, -110, 110] : [0, -24, 24, -44, 44]) {
       for (const side of sides) {
         const labelY = y + dyPx * K;
         const dx = side * pad;
@@ -760,7 +770,7 @@ function drawPlaces(t) {
     const fs = st.size * K * (isCity ? clamp(1 + (CAM.zl - 9) * 0.06, 0.85, 1.25) : 1);
     ctx.font = '700 ' + Math.round(fs) + 'px ' + FONT;
     const tw = ctx.measureText(p.name).width;
-    const rx = x + (isCity ? cityIconHalf() : st.r * K) + 6 * K, ry = y - fs * 0.62;
+    const rx = x + (isCity ? cityIconHalf(p) : st.r * K) + 6 * K, ry = y - fs * 0.62;
     const box = [rx - 4, ry - 4, rx + tw + 4, ry + fs * 1.24 + 4];
     if (placed.some((b) => !(b[2] < box[0] || b[0] > box[2] || b[3] < box[1] || b[1] > box[3]))) continue;
     placed.push(box);
@@ -818,7 +828,7 @@ function smoothArrowPixels(path) {
   out.push(pts[pts.length - 1]);
   return out;
 }
-function pixelPathAt(pts, u) {
+function pixelPathAt(pts, u, trailing = 0) {
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
   const total = cum[cum.length - 1] || 1, target = total * clamp(u, 0, 1);
@@ -833,16 +843,53 @@ function pixelPathAt(pts, u) {
     break;
   }
   const n = Math.hypot(dir[0], dir[1]) || 1;
-  return { pts: out, tip, ang: Math.atan2(dir[1] / n, dir[0] / n) };
+  const geometry = { pts: out, tip, ang: Math.atan2(dir[1] / n, dir[0] / n) };
+  const gap = Math.min(trailing, total * 0.45);
+  if (!gap || target <= total - gap) return geometry;
+  const head = pixelPathAt(pts, 1 - gap / total);
+  return { ...geometry, head };
 }
-function drawArrow(a, t) {
-  if (t <= a.t0 || (a.t2 && t >= a.t2 + 0.5)) return;
-  const u = easeIO(E(t, a.t0, a.t1 ?? a.t0 + 2));
+const ARROW_LANES = new Map();
+function prepareArrowLanes() {
+  const byDestination = new Map();
+  const arr = (S.elements || []).filter((entry) => entry.type === 'arrow' && entry.arrowhead !== false);
+  for (const arrow of arr.sort((a, b) => (a.t1 ?? a.t0) - (b.t1 ?? b.t0))) {
+    const key = arrow.path.at(-1).map((n) => n.toFixed(4)).join(',');
+    const group = byDestination.get(key) ?? [];
+    const start = arrow.t1 ?? arrow.t0 + 2;
+    const stop = arrow.t2 === undefined ? Infinity : arrow.t2 + 0.5;
+    const occupied = new Set(group.filter((other) => other.stop > start && other.start < stop).map((other) => other.lane));
+    let lane = 0;
+    while (occupied.has(lane)) lane++;
+    ARROW_LANES.set(arrow, lane);
+    group.push({ start, stop, lane });
+    byDestination.set(key, group);
+  }
+}
+
+function arrowFrameGeometry(t) {
+  const routes = new Map();
+  if (openingMapOnly(t)) return routes;
+  for (const arrow of S.elements || []) {
+    if (arrow.type !== 'arrow' || t <= arrow.t0 || (arrow.t2 && t >= arrow.t2 + 0.5)) continue;
+    const u = easeIO(E(t, arrow.t0, arrow.t1 ?? arrow.t0 + 2));
+    const trailing = (ARROW_LANES.get(arrow) || 0) * 58 * K;
+    routes.set(arrow, pixelPathAt(smoothArrowPixels(arrow.path), u, trailing));
+  }
+  return routes;
+}
+
+function drawArrow(a, t, geometry) {
   const col = factionColor(a.faction);
   const w = (a.width || 9) * K;
-  const { pts, tip, ang } = pixelPathAt(smoothArrowPixels(a.path), u);
+  const { pts, tip, ang } = geometry.head ?? geometry;
   const fade = a.t2 ? 1 - E(t, a.t2, a.t2 + 0.5) : 1;
   ctx.save(); ctx.globalAlpha = clamp(fade, 0, 1); ctx.lineJoin = 'round'; ctx.lineCap = a.style === 'dashed' ? 'butt' : 'round';
+  // 共用地理终点的路线保留细引导线，沿各自来路错开箭头尖。
+  if (geometry.head) {
+    atlasPath(geometry.pts); ctx.strokeStyle = col; ctx.lineWidth = 2.5 * K;
+    ctx.setLineDash([5 * K, 4 * K]); ctx.stroke(); ctx.setLineDash([]);
+  }
   const trace = () => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); };
   if (a.style === 'dashed') ctx.setLineDash([16 * K, 12 * K]);
   trace(); ctx.strokeStyle = cinematic() ? 'rgba(255,241,210,0.94)' : 'rgba(255,255,255,0.9)';
@@ -1014,8 +1061,7 @@ function drawExplosion(e, t) {
   }
 }
 function annotationFree(box, others, pad = 8 * K) {
-  return !others.some((other) => box.x < other.x + other.w + pad && box.x + box.w + pad > other.x &&
-    box.y < other.y + other.h + pad && box.y + box.h + pad > other.y);
+  return noAnnotationOverlap(box, others, pad);
 }
 function atlasCardBox(x, y, w, h, protectedBoxes, firstGap = 48) {
   if (w > W - 108 * K || h > H - (atlasY(245) + 485) * K) return null;
@@ -1481,6 +1527,7 @@ function drawAtlasSalvo(e, x, y, angle, t) {
   } else if (e.scale === 'grand') {
     shots = shots.concat([[0.34, -120, 60], [0.46, 120, -55], [0.66, -20, 90], [0.72, 42, -80]]);
   }
+  if (e.units?.length) shots = shots.map(([phase, dx, dy]) => [0.38 + phase * 0.55, dx, dy]);
   if (heavy) {
     const [cx, cy] = pos(195 * direction, 43);
     ctx.save();
@@ -1593,38 +1640,47 @@ function battleInfantry(x, y, color) {
   ctx.stroke(); ctx.fill();
 }
 
+function battleCardSize(unit) {
+  if (BATTLE_CARD_SIZES.has(unit)) return BATTLE_CARD_SIZES.get(unit);
+  ctx.font = '700 ' + Math.round(28 * K) + 'px ' + FONT;
+  const size = { w: ctx.measureText(unit.label).width + (unit.flag ? 114 : 24) * K, h: (unit.flag ? 60 : 46) * K };
+  BATTLE_CARD_SIZES.set(unit, size);
+  return size;
+}
+
+function battleBounds() {
+  return { left: 54 * K, right: W - 54 * K, top: atlasY(245) * K, bottom: H - 485 * K };
+}
+
 function drawBattleUnits(e, t, protectedBoxes) {
   if (!e.units?.length || t < e.t0 || t >= e.t1) return;
   const u = E(t, e.t0, e.t1);
   const near = u >= 0.31;
   const [contactX, contactY] = P(...e.at);
+  if (battlePlanning) {
+    if (battlePlanning.engagement === e) battlePlanning.frames.push({ phase: u, contactX,
+      anchors: e.units.map((unit) => P(...unit.at)), obstacles: [...protectedBoxes] });
+    return;
+  }
+  const stage = BATTLE_PLANS.get(e)?.findLast((phase) => phase.from <= u);
+  if (!stage) return;
   const fronts = new Map();
-  const waves = { red: 0, blue: 0 };
-  const overlaps = (box) => protectedBoxes.some((other) => box.x < other.x + other.w + 5 * K &&
-    box.x + box.w + 5 * K > other.x && box.y < other.y + other.h + 5 * K && box.y + box.h + 5 * K > other.y);
   ctx.save();
-  const opacity = 1 - E(u, 0.87, 1);
-  for (const unit of e.units) {
+  const opacity = easeOut(E(u, stage.from, stage.from + 0.10)) * (1 - E(u, 0.87, 1));
+  for (const [index, unit] of e.units.entries()) {
+    const offset = stage.slots.get(index);
+    if (!offset) continue;
     const [x, y] = P(...unit.at);
     const color = factionColor(unit.faction);
     const outward = x < contactX ? -1 : 1;
     const distance = Math.hypot(x - contactX, y - contactY);
+    const reserved = battleBox([x, y], battleCardSize(unit), offset);
+    if (!battleBoxFits(reserved, battleBounds(), protectedBoxes, 5 * K)) continue;
+    protectedBoxes.push(reserved);
     if (distance < (fronts.get(unit.faction)?.distance ?? Infinity)) fronts.set(unit.faction, { y, color, outward, distance });
-    // 多支部队按输入顺序入画，标牌最终落在各自的叙事位置。
-    const delay = e.scale === 'grand' ? 0.036 * waves[unit.faction]++ : 0;
-    const arrive = easeIO(E(u, delay, 0.28 + delay));
-    ctx.globalAlpha = opacity * easeOut(E(u, delay, 0.11 + delay));
-    ctx.font = '700 ' + Math.round(28 * K) + 'px ' + FONT;
-    const flagSpace = unit.flag ? 90 : 0;
-    const w = near ? ctx.measureText(unit.label).width + (24 + flagSpace) * K : 36 * K;
-    const h = (near ? (unit.flag ? 60 : 46) : 20) * K;
-    const px = x - w / 2 + outward * (1 - arrive) * 48 * K, py = y - h / 2;
-    const position = (dx, dy) => ({ x: clamp(px + dx * K, 54 * K, W - w - 54 * K),
-      y: clamp(py + dy * K, atlasY(245) * K, H - h - 485 * K), w, h });
-    const box = [[0, 0], [0, -52], [0, 52], [82 * outward, 0], [0, -104], [0, 104]]
-      .map(([dx, dy]) => position(dx, dy)).find((candidate) => !overlaps(candidate)) ?? atlasCardBox(x, y, w, h, protectedBoxes);
-    if (!box) continue;
-    protectedBoxes.push(box);
+    const box = near ? reserved : battleBox([x, y], { w: 36 * K, h: 20 * K }, offset);
+    const { w, h } = box;
+    ctx.globalAlpha = opacity;
     ctx.fillStyle = color;
     ctx.fillRect(box.x, box.y, w, h);
     ctx.strokeStyle = '#FCF4E3'; ctx.lineWidth = 2.5 * K; ctx.strokeRect(box.x, box.y, w, h);
@@ -1633,7 +1689,7 @@ function drawBattleUnits(e, t, protectedBoxes) {
       drawBattleFlag(unit.flag, box.x + 8 * K, box.y + 6 * K, 72 * K, 48 * K);
       ctx.fillStyle = '#E6D9BE'; ctx.fillRect(box.x + 86 * K, box.y + 6 * K, K, h - 12 * K);
     }
-    text(unit.label, box.x + (12 + flagSpace) * K, box.y + h / 2, { size: 28, color: '#fff', halo: null });
+    text(unit.label, box.x + (unit.flag ? 102 : 12) * K, box.y + h / 2, { size: 28, color: '#fff', halo: null });
   }
   if (near) {
     ctx.globalAlpha = opacity * E(u, 0.31, 0.42);
@@ -1642,7 +1698,7 @@ function drawBattleUnits(e, t, protectedBoxes) {
       const row = [68, 108, 148].flatMap((dx) => [0, 36, -36, 70, -70].map((dy) => ({
         x: contactX + (outward * dx - 27) * K, y: centerY + (dy - 11) * K, w: 54 * K, h: 22 * K,
       })))
-        .find((box) => !overlaps(box));
+        .find((box) => battleBoxFits(box, battleBounds(), protectedBoxes, 5 * K));
       if (!row) continue;
       for (const dx of [10, 27, 44]) battleInfantry(row.x + dx * K, row.y + 11 * K, color);
       protectedBoxes.push(row);
@@ -1962,7 +2018,7 @@ function drawAtlasAirSupport(e, t) {
   ctx.restore();
 }
 
-function routeAnnotationBoxes(t) {
+function routeAnnotationBoxes(t, routes) {
   const boxes = [];
   const protectPath = (points, pad) => {
     for (let i = 1; i < points.length; i++) {
@@ -1971,48 +2027,59 @@ function routeAnnotationBoxes(t) {
         w: Math.abs(x2 - x1) + pad * 2, h: Math.abs(y2 - y1) + pad * 2 });
     }
   };
-  for (const e of S.elements || []) {
-    if (e.type === 'arrow' && t > e.t0 && (!e.t2 || t < e.t2 + 0.5)) {
-      const u = easeIO(E(t, e.t0, e.t1 ?? e.t0 + 2));
-      const { pts, tip } = pixelPathAt(smoothArrowPixels(e.path), u);
+  for (const [e, geometry] of routes) {
+      const { pts } = geometry;
+      const { tip } = geometry.head ?? geometry;
       const width = (e.width || 9) * K;
       protectPath(pts, width / 2 + 8 * K);
       if (e.arrowhead !== false) {
         const radius = width * 1.85 + 6 * K;
         boxes.push({ x: tip[0] - radius, y: tip[1] - radius, w: radius * 2, h: radius * 2 });
       }
-    }
+  }
+  for (const e of S.elements || []) {
     if (e.type === 'engagement' && t >= e.t0 && t < e.t1) {
       for (const line of e.frontLines || []) protectPath(line.path.map((at) => P(...at)), 7 * K);
     }
   }
   return boxes;
 }
-function drawElements(t) {
+function drawElements(t, routes, layoutOnly) {
   const el = S.elements || [];
-  for (const e of el) if (e.type === 'riverGlow') drawRiverGlow(e, t);
-  for (const e of el) if (e.type === 'trench') drawTrench(e, t);
-  for (const e of el) if (e.type === 'bridge') drawBridge(e, t);
-  for (const e of el) if (e.type === 'wall') drawWall(e, t);
-  for (const e of el) if (e.type === 'arrow') drawArrow(e, t);
-  for (const e of el) if (e.type === 'pulse') drawPulse(e, t);
-  for (const e of el) if (e.type === 'mark') drawMark(e, t);
-  for (const e of el) if (e.type === 'artillery') drawArtillery(e, t);
-  for (const e of el) if (e.type === 'squad') drawSquad(e, t);
-  for (const e of el) if (e.type === 'smoke') drawSmoke(e, t);
-  for (const e of el) if (e.type === 'engagement') drawEngagement(e, t);
-  for (const e of el) if (e.type === 'airSupport') drawAtlasAirSupport(e, t);
-  for (const e of S.explosions || []) drawExplosion(e, t);
+  if (openingMapOnly(t)) return;
+  if (!layoutOnly) {
+    for (const e of el) if (e.type === 'riverGlow') drawRiverGlow(e, t);
+    for (const e of el) if (e.type === 'trench') drawTrench(e, t);
+    for (const e of el) if (e.type === 'bridge') drawBridge(e, t);
+    for (const e of el) if (e.type === 'wall') drawWall(e, t);
+    for (const e of el) if (e.type === 'pulse') drawPulse(e, t);
+    for (const e of el) if (e.type === 'mark') drawMark(e, t);
+    ctx.save();
+    ctx.translate(...shakeAt(t));
+    for (const e of el) if (e.type === 'artillery') drawArtillery(e, t);
+    for (const e of el) if (e.type === 'squad') drawSquad(e, t);
+    for (const e of el) if (e.type === 'smoke') drawSmoke(e, t);
+    for (const e of el) if (e.type === 'engagement') drawEngagement(e, t);
+    for (const e of el) if (e.type === 'airSupport') drawAtlasAirSupport(e, t);
+    for (const e of S.explosions || []) drawExplosion(e, t);
+    ctx.restore();
+    for (const [arrow, geometry] of routes) drawArrow(arrow, t, geometry);
+  }
   const protectedBoxes = [...FRAME_BOXES];
   for (const e of el) if (e.type === 'unit') drawUnit(e, t, protectedBoxes);
+  for (const e of el) if (e.type === 'engagement') drawBattleUnits(e, t, protectedBoxes);
+  if (layoutOnly) return;
+  const chapter = (S.timestamp || []).find((entry) => t >= entry.t0 && t < entry.t1);
   for (const e of el) {
     if (e.type !== 'flag' || t < e.t0 || t > (e.t1 ?? Infinity)) continue;
     const position = arrivalFlagPosition(e, protectedBoxes);
     if (!position) continue;
     protectedBoxes.push(position.box);
-    drawFlag(e, t, position.x, position.y);
+    const currentDestination = [...routes.keys()].some((arrow) => arrow.t0 >= (chapter?.t0 ?? 0) &&
+      arrow.path.some((point) => Math.abs(point[0] - e.at[0]) < 0.0001 && Math.abs(point[1] - e.at[1]) < 0.0001));
+    const isOld = chapter && e.t0 < chapter.t0 && !currentDestination;
+    drawFlag(e, t, position.x, position.y, isOld ? 0.52 : 1);
   }
-  for (const e of el) if (e.type === 'engagement') drawBattleUnits(e, t, protectedBoxes);
   for (const e of el) if (e.type === 'card') drawCard(e, t, protectedBoxes);
 }
 function richLine(str, hl, cx, y, size, atlas = false) {
@@ -2119,8 +2186,8 @@ function drawAtlasFooter() {
   atlasText(meters >= 1000 ? (meters / 1000) + ' km' : meters + ' m', 1020, cy - 13, 17, 124, { align: 'right', color: ATLAS.light });
 }
 function drawLightEnding(e, t) {
-  const statsPhase = t < e.messageAt;
-  const start = statsPhase ? e.t0 : e.messageAt;
+  const statsPhase = !e.summaryOnly && t < e.messageAt;
+  const start = statsPhase || e.summaryOnly ? e.t0 : e.messageAt;
   const cx = W / K / 2;
   const top = 660;
   const ink = '#252B27';
@@ -2132,7 +2199,7 @@ function drawLightEnding(e, t) {
   ctx.shadowBlur = 22 * K;
   ctx.shadowOffsetY = 8 * K;
   ctx.fillStyle = '#FFFFFF';
-  roundRect(ctx, 76 * K, top * K, (W - 152 * K), (statsPhase ? 490 : 360) * K, 14 * K);
+  roundRect(ctx, 76 * K, top * K, (W - 152 * K), (statsPhase ? 490 : e.summaryOnly ? 410 : 360) * K, 14 * K);
   ctx.fill();
   ctx.shadowColor = 'transparent';
 
@@ -2148,13 +2215,14 @@ function drawLightEnding(e, t) {
     atlasText(e.line, cx, top + 92, 64, 810, { align: 'center', color: ink });
     if (e.context) atlasText(e.context, cx, top + 192, 38, 810, { align: 'center', color: secondary });
     if (e.sub) atlasText(e.sub, cx, top + (e.context ? 260 : 192), 36, 810, { align: 'center', color: secondary });
+    if (e.summaryOnly) atlasText(e.statsNote, cx, top + 337, 27, 806, { align: 'center', color: secondary });
   }
   ctx.restore();
 }
 
 function drawAtlasEnd(e, t) {
   if (!e || t < e.t0) return;
-  if (e.messageAt !== undefined) {
+  if (e.summaryOnly || e.messageAt !== undefined) {
     drawLightEnding(e, t);
     return;
   }
@@ -2342,7 +2410,11 @@ function drawHUD(t) {
   }
 }
 
-window.renderFrame = (t) => {
+function openingMapOnly(t) {
+  return cinematic() && t < (S.deploymentAt ?? -Infinity);
+}
+
+window.renderFrame = (t, layoutOnly = false) => {
   const c = camAt(t);
   CAM = { z: c.zoom, zl: c.zl, s: worldSize(c.zoom), lat: c.lat, lon: c.lon };
   const [cx, cy] = merc(c.lon, c.lat, CAM.z);
@@ -2351,14 +2423,17 @@ window.renderFrame = (t) => {
   VB = [a[0], b[1], b[0], a[1]];
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  FRAME_BOXES = routeAnnotationBoxes(t);
-  drawPaper(); drawHillshade(); drawContours();
-  if (cinematic()) { drawAtlasWoods(); drawGraticule(); }
-  drawRegionalWater(); drawRivers(); drawRoads(); drawGround(t);
-  let controlLabels = cinematic() ? drawAtlasControlZones(t) : [];
+  const routes = arrowFrameGeometry(t);
+  FRAME_BOXES = routeAnnotationBoxes(t, routes);
+  if (!layoutOnly) {
+    drawPaper(); drawHillshade(); drawContours();
+    if (cinematic()) { drawAtlasWoods(); drawGraticule(); }
+    drawRegionalWater(); drawRivers(); drawRoads(); drawGround(t);
+  }
+  let controlLabels = cinematic() && !openingMapOnly(t) ? drawAtlasControlZones(t) : [];
   let placeLabels = [];
   if (cinematic()) {
-    drawAtlasTerrain();
+    if (!layoutOnly) drawAtlasTerrain();
     drawAtlasLandmarks();
     drawAtlasCities(t);
     placeLabels = layoutAtlasPlaces(t);
@@ -2370,13 +2445,13 @@ window.renderFrame = (t) => {
       FRAME_BOXES.push(box);
       return [{ ...label, x: box.x + box.w / 2, y: box.y + box.h / 2 }];
     });
-  } else drawPlaces(t);
+  } else if (!layoutOnly) drawPlaces(t);
+  if (layoutOnly) { drawElements(t, routes, true); return true; }
   drawRegionalLabels(t);
-  const sh = shakeAt(t);
-  ctx.save(); ctx.translate(sh[0], sh[1]); drawElements(t); ctx.restore();
+  drawElements(t, routes, false);
   drawAtlasPlaces(placeLabels, t);
   drawAtlasControlLabels(controlLabels);
-  if ((cinematic() || S.presentation === 'briefing') && S.end && S.end.messageAt === undefined && t >= S.end.t0) {
+  if ((cinematic() || S.presentation === 'briefing') && S.end && !S.end.summaryOnly && S.end.messageAt === undefined && t >= S.end.t0) {
     const dim = (cinematic() ? 0.86 : (S.end.dim ?? 0.74)) * easeIO(E(t, S.end.t0, S.end.t0 + 0.9));
     ctx.fillStyle = cinematic() ? 'rgba(32,38,33,' + dim + ')' : 'rgba(10,12,16,' + dim + ')';
     ctx.fillRect(0, 0, W, H);
@@ -2391,6 +2466,17 @@ window.renderFrame = (t) => {
   return true;
 };
 window.grab = (q) => cv.toDataURL('image/jpeg', q || 0.92);
+const sendFrameCanvas = document.createElement('canvas');
+sendFrameCanvas.width = W;
+sendFrameCanvas.height = H;
+const sendFrameContext = sendFrameCanvas.getContext('2d', { willReadFrequently: true });
+window.sendFrame = async (index, endpoint) => {
+  window.renderFrame(index / S.fps);
+  sendFrameContext.drawImage(cv, 0, 0);
+  const rgba = sendFrameContext.getImageData(0, 0, W, H).data;
+  const response = await fetch(endpoint, { method: 'POST', body: rgba, headers: { 'Content-Type': 'application/octet-stream' } });
+  if (!response.ok) throw new Error('FFmpeg 帧传输失败：' + response.status);
+};
 
 // ---- 成片直出：WebCodecs H.264 编码（样本交给 encode.mjs 封装成 MP4，不经过 JPEG 与 ffmpeg） ----
 let ENC = null;
@@ -2506,5 +2592,23 @@ window.encoderFinish = async () => { await ENC.enc.flush(); ENC.enc.close(); ret
   await document.fonts.load('700 40px "Noto Sans SC"', '沙盘推演');
   await document.fonts.load('900 40px "Noto Sans SC"', '沙盘推演');
   TEX = makeTexture();
+  prepareArrowLanes();
+  for (const engagement of (S.elements || []).filter((element) => element.type === 'engagement' && element.units?.length)) {
+    battlePlanning = { engagement, frames: [] };
+    const length = engagement.t1 - engagement.t0;
+    const times = new Set(Array.from({ length: 21 }, (_, i) => engagement.t0 + length * i / 21));
+    times.add(engagement.t0 + length * 0.63);
+    for (const element of S.elements || []) {
+      for (const time of [element.t0, element.t1, element.t2]) {
+        if (time > engagement.t0 && time < engagement.t1) times.add(Math.min(engagement.t1 - 0.001, time + 0.03));
+      }
+    }
+    for (const time of [...times].sort((a, b) => a - b)) window.renderFrame(time, true);
+    const plan = planBattleCards(engagement.units, engagement.units.map(battleCardSize), battlePlanning.frames, battleBounds(), K);
+    const missing = engagement.units.filter((_, index) => !plan.some((stage) => stage.slots.has(index)));
+    if (missing.length) window.layoutWarnings.push('交战牌无安全位置，须调整镜头或出场时序：' + missing.map((unit) => unit.label).join('、'));
+    BATTLE_PLANS.set(engagement, plan);
+    battlePlanning = null;
+  }
   window.READY = true;
 })().catch((e) => { window.INIT_ERROR = String(e && e.stack || e); });

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectNarratedRoutes } from './lib/narration-routes.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -18,6 +19,7 @@ if (!args[0] || args[0].startsWith('--') || !(hasStory || fs.existsSync(scenePat
 }
 const val = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const scale = val('--scale', null);
+const encoder = val('--encoder', 'auto');
 const preview = args.includes('--preview');
 const step = (name, argv) => {
   console.log('\n== ' + name + ' ==');
@@ -39,13 +41,18 @@ if (args.includes('--force-geo') || !fs.existsSync(geoPath)) {
 step('场景自检', ['lint_scene.mjs', epDir]);
 const cinematic = scene.presentation === 'cinematic';
 const chapters = cinematic || scene.presentation === 'briefing' ? scene.timestamp : [];
+const routeReadouts = inspectNarratedRoutes(scene).flatMap((check) => {
+  const match = check.matches[0];
+  return match ? [match.time] : [];
+});
 const times = chapters.flatMap((chapter) => {
   const cue = (scene.elements || []).find((e) => e.type === 'engagement' && e.t0 >= chapter.t0 && e.t1 <= chapter.t1);
   const previewAt = chapter.previewAt ?? (cue ? cue.t0 + 0.49 * (cue.t1 - cue.t0) : (chapter.t0 + chapter.t1) / 2);
-  const battleTimes = cue ? [cue.t0 + 0.18 * (cue.t1 - cue.t0), cue.t0 + 0.54 * (cue.t1 - cue.t0)] : [];
+  const battleTimes = cue ? [0.18, 0.44, 0.62, 0.76].map((phase) => cue.t0 + phase * (cue.t1 - cue.t0)) : [];
   const result = (scene.elements || []).find((e) => e.type === 'card' && e.operation === 'result' && e.t0 >= chapter.t0 && e.t1 <= chapter.t1);
   const resultAt = result ? result.t0 + 0.55 * (result.t1 - result.t0) : null;
-  return [...new Set([previewAt, ...battleTimes, ...(chapter.overviewAt === undefined ? [] : [chapter.overviewAt]), ...(resultAt === null ? [] : [resultAt])])].sort((a, b) => a - b);
+  const routes = routeReadouts.filter((time) => time >= chapter.t0 && time < chapter.t1);
+  return [...new Set([previewAt, ...battleTimes, ...routes, ...(chapter.overviewAt === undefined ? [] : [chapter.overviewAt]), ...(resultAt === null ? [] : [resultAt])])].sort((a, b) => a - b);
 });
 if (scene.end?.messageAt !== undefined) times.splice(times.length - 1, 0, scene.end.t0 + 2.5);
 const bodyStart = scene.cover ? scene.cover.t1 : 0;
@@ -57,7 +64,7 @@ if (preview) {
   step('章节预览', ['render.mjs', epDir, '--frames', frames.join(','), '--scale', scale || '0.5', '--out', path.join(epDir, 'work', 'preview')]);
   process.exit(0);
 }
-step('编码出片', ['encode.mjs', epDir, '--bitrate', val('--bitrate', '8'), ...(scale ? ['--scale', scale] : [])]);
+step('编码出片', ['encode.mjs', epDir, '--encoder', encoder, '--bitrate', val('--bitrate', '8'), ...(scale ? ['--scale', scale] : [])]);
 if (!args.includes('--skip-verify')) step('成片自检', ['verify.mjs', epDir, ...(scale ? ['--scale', scale] : [])]);
 if (!args.includes('--skip-sheet')) {
   console.log('\n== 成片抽帧 ==');

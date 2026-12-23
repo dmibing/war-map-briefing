@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectNarratedRoutes, narratedRouteError } from './lib/narration-routes.mjs';
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
@@ -188,6 +189,7 @@ function compileMotif(input, location, chapter, point) {
       return {
         ...cue,
         faction: faction(intent === 'road' ? ['dark'] : ['red', 'blue']),
+        intent,
         path,
         ...(route ? { route } : {}),
         width: intent === 'road' ? 7 : 13,
@@ -320,6 +322,7 @@ function contactCue(input, location, chapter, point, atlas) {
     scale: choices(input.scale ?? 'battle', location + '.scale', ['skirmish', 'battle', 'grand']),
     faction: choices(input.faction ?? 'blue', location + '.faction', ['red', 'blue']),
     at: input.at === undefined ? [...chapter.focus] : point(input.at, location + '.at'),
+    ...(typeof input.at === 'string' ? { place: input.at } : {}),
     t0,
     t1: round(t0 + CONTACT_DURATION),
     units: units.map((unit, i) => {
@@ -346,6 +349,24 @@ function contactCue(input, location, chapter, point, atlas) {
     result,
     losses,
   };
+}
+
+function dateWarnings(date, lines) {
+  const range = /^(?:\d{4}年)?(\d{1,2})月(\d{1,2})[日号](?:\s*(?:至|到|[-—–－~～])\s*(?:(\d{1,2})月)?(\d{1,2})[日号])?$/.exec(date);
+  if (!range) return [];
+  const firstMonth = Number(range[1]), firstDay = Number(range[2]);
+  const lastMonth = Number(range[3] ?? firstMonth), lastDay = Number(range[4] ?? firstDay);
+  const first = firstMonth * 32 + firstDay, last = lastMonth * 32 + lastDay;
+  const within = (value) => first <= last ? value >= first && value <= last : value >= first || value <= last;
+  const out = new Set();
+  for (const line of lines) {
+    for (const match of line.matchAll(/(?<![\d第])(?:(\d{1,2})月)?(\d{1,2})[日号]/g)) {
+      const day = Number(match[2]);
+      if (day < 1 || day > 31 || (match[1] === undefined && firstMonth !== lastMonth)) continue;
+      if (!within(Number(match[1] ?? firstMonth) * 32 + day)) out.add(match[0]);
+    }
+  }
+  return [...out];
 }
 
 function overviewPreview(motifs, focusPulse) {
@@ -475,14 +496,17 @@ export function buildScene(episode, story) {
   });
   if (stats.length && (!closing.statsNote || stats[0].label === stats[1].label)) throw new Error('伤亡卡须标明双方并注明来源口径');
   const statsNote = stats.length ? displayText(closing.statsNote, 'story.closing.statsNote', 30) : undefined;
-  const closingDuration = stats.length ? 12 : CLOSING;
+  const summaryOnly = stats.length === 2 && stats.every(({ value }) => /^(?:伤亡|数字|人数)?(?:不详|未详|待考|不明|未见可靠数据)$/.test(value));
+  const closingDuration = summaryOnly ? 6 : stats.length ? 12 : CLOSING;
   if (!Array.isArray(story.chapters) || story.chapters.length < 2) throw new Error('story.chapters 至少需要开场和结局两个章节');
 
   const camera = [];
   const timestamp = [];
   const captions = [];
   const elements = [];
+  const warnings = [];
   let contentEnd = coverDuration;
+  let deploymentAt = coverDuration + 1.8;
   for (const [i, input] of story.chapters.entries()) {
     const location = '第 ' + (i + 1) + ' 章';
     fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', 'controlOverview', ...(atlas ? ['command', 'cooperation', 'airSupport', 'control'] : [])]);
@@ -497,6 +521,8 @@ export function buildScene(episode, story) {
     if (!Array.isArray(input.captions) || input.captions.length < 2 || input.captions.length > 4) {
       throw new Error(location + '.captions 需要 2–4 条字幕，每条 1–2 行');
     }
+    const datesOutside = dateWarnings(date, input.captions.flat().filter((line) => typeof line === 'string'));
+    if (datesOutside.length) warnings.push(`${location}「${chapterTitle}」的字幕日期 ${datesOutside.join('、')} 超出章节日期「${date}」，请核对分章或明确标注回顾`);
     const t0 = contentEnd;
     const count = input.captions.length;
     contentEnd = t0 + BEAT * count;
@@ -516,6 +542,24 @@ export function buildScene(episode, story) {
         else cooperationSides.add(entry.faction);
       });
       if (role === 'cooperation' && entries.length) cooperationChapters++;
+    }
+    if (i === 0) {
+      deploymentAt = round(Math.max(deploymentAt, Math.min(opening?.end ?? deploymentAt, contentEnd - 3.2)));
+      const firstFaction = motifs.find((item) => item.type === 'unit')?.faction;
+      for (const item of motifs) {
+        if (item.type === 'arrow' && item.arrowhead && item.t0 < deploymentAt) {
+          item.t1 = round(item.t1 + deploymentAt - item.t0);
+          item.t0 = deploymentAt;
+        }
+        if (item.type !== 'unit' || item.t0 >= deploymentAt + 0.45) continue;
+        const start = Math.max(item.t0, deploymentAt + (item.faction === firstFaction ? 0 : 0.50));
+        if (item.move) {
+          const length = item.move.t1 - item.move.t0;
+          item.move.t0 = round(start);
+          item.move.t1 = round(Math.min(item.t1, start + length));
+        }
+        item.t0 = round(start);
+      }
     }
     const hasDirection = motifs.some((m) => m.type === 'arrow' && m.arrowhead);
     if (kind === 'advance' && !hasDirection) throw new Error(location + ' 的 advance 需要带方向的阵营路线');
@@ -572,6 +616,13 @@ export function buildScene(episode, story) {
       hasControlOverview = true;
     }
     const airSupport = input.airSupport === undefined ? null : compileAirSupport(input.airSupport, location + '.airSupport', chapter, point);
+    if (contact?.units.length && airSupport && airSupport.t0 >= contact.t0 - 0.4) {
+      const reveal = contact.t0 + 0.38 * (contact.t1 - contact.t0);
+      if (airSupport.t0 < reveal) {
+        airSupport.t1 = round(Math.min(chapter.contentEnd - 0.1, airSupport.t1 + reveal - airSupport.t0));
+        airSupport.t0 = round(reveal);
+      }
+    }
     if (atlas) {
       const text = input.captions.flat().filter((line) => typeof line === 'string' && !/没有|未能|未见|取消|缺乏/.test(line)).join(' ');
       if (/飞机|航空兵|空军|空袭|机群|轰炸机|空中支援|空中掩护/.test(text) && !airSupport) {
@@ -580,7 +631,7 @@ export function buildScene(episode, story) {
       if (/飞机支援|飞机掩护|航空兵支援|获得空援|发动空袭|空中支援|空中掩护|飞机轰炸|敌机轰炸|日机轰炸|机群轰炸/.test(text) && airSupport?.variant !== 'support') {
         throw new Error(location + ' 已提及空中支援或空袭，须配 airSupport: support 预设');
       }
-      if (/炮火|炮击|炮兵支援/.test(text) && !['artillery', 'barrage'].includes(contact?.fire)) {
+      if (/炮火|炮击|重炮|炮兵支援|炮兵开火/.test(text) && !['artillery', 'barrage'].includes(contact?.fire)) {
         throw new Error(location + ' 已提及炮火，须配 engagement.fire: artillery 或 barrage');
       }
       if (/炮火覆盖|持续炮击|炮火准备|弹幕/.test(text) && contact?.fire !== 'barrage') {
@@ -610,7 +661,7 @@ export function buildScene(episode, story) {
       }
     }
     camera.push({ t: t1, center: [...focus], zoom: round(zoom + ZOOM_DRIFT[kind]), ease: 'linear' });
-    const previewAt = last ? contentEnd + (stats.length ? 9 : 2) :
+    const previewAt = last ? contentEnd + (summaryOnly ? 3 : stats.length ? 9 : 2) :
       contact ? contactPreview(contact, t0) : overviewPreview(motifs, focusPulse);
     timestamp.push({ t0, t1, text: date, chapter: chapterTitle, kind, focus: [...focus], previewAt, ...(overviewAt === undefined ? {} : { overviewAt }) });
     input.captions.forEach((lines, j) => {
@@ -716,15 +767,20 @@ export function buildScene(episode, story) {
   const end = { t0: contentEnd, dim: 0.68, y: 760, line: closingLine, lineSize: 84 };
   if (closingSub !== undefined) end.sub = closingSub;
   if (closingContext !== undefined) end.context = closingContext;
-  if (stats.length) Object.assign(end, { stats, statsNote, messageAt: contentEnd + 6 });
+  if (summaryOnly) Object.assign(end, { summaryOnly, statsNote });
+  else if (stats.length) Object.assign(end, { stats, statsNote, messageAt: contentEnd + 6 });
+  const legend = { t0: coverDuration, t1: contentEnd, items: legendItems };
+  const mismatch = inspectNarratedRoutes({ timestamp, captions, elements, legend }).find((check) => !check.matches.length);
+  if (mismatch) throw new Error(narratedRouteError(mismatch));
   return {
     id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + closingDuration,
     geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, hudTopInset: HUD_TOP_INSET, watermark, cityStyles,
     ...(atlas ? { atlas } : {}),
     ...(opening ? { regionalOpening: opening } : {}),
     ...(Object.keys(factionColors).length ? { factionColors } : {}),
-    cover,
-    camera, timestamp, legend: { t0: coverDuration, t1: contentEnd, items: legendItems }, captions, elements, end,
+    cover, deploymentAt,
+    ...(warnings.length ? { warnings } : {}),
+    camera, timestamp, legend, captions, elements, end,
   };
 }
 
@@ -753,6 +809,7 @@ function main(directory) {
     fs.rmSync(temp, { force: true });
   }
   console.log('已编译 ' + target + '（' + scene.timestamp.length + ' 章，' + scene.duration + ' 秒）');
+  for (const warning of scene.warnings || []) console.warn('分镜提示：' + warning);
 }
 
 if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

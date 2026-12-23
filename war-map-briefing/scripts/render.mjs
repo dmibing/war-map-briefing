@@ -37,6 +37,7 @@ try {
     if (!ready) await new Promise((r) => setTimeout(r, 200));
   }
   if (!ready) throw new Error('引擎未就绪');
+  for (const warning of await b.evaluate('window.layoutWarnings')) console.warn('布局提示：' + warning);
   console.log('引擎就绪', W + 'x' + H, 'fps', fps, '浏览器', b.exe);
   let done = 0;
   for (const f of want) {

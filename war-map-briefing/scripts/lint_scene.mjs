@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { buildScene } from './compile_story.mjs';
+import { inspectNarratedRoutes, narratedRouteError } from './lib/narration-routes.mjs';
 
 const argv = process.argv.slice(2);
 const optArg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
@@ -383,6 +384,15 @@ if (briefing) {
         if (points.some((point) => !pointInMap(point, 16))) {
           err('elements[' + i + ']（arrow）的起点、终点或控制点在箭头完成时不在画面安全区：调整 focus / zoom，让 A→B 整段入镜，或接一个有重叠的镜头');
         }
+      }
+      for (const check of inspectNarratedRoutes(S)) {
+        if (!check.matches.length) { err(narratedRouteError(check)); continue; }
+        const readable = check.matches.some(({ time, arrows }) => arrows.every((arrow) => {
+          const points = arrow.path.map((point) => project(time, point));
+          return points.every((point) => pointInMap(point, 16)) &&
+            points.slice(1).reduce((span, point, index) => span + visibleSegment(points[index], point), 0) >= 72;
+        }));
+        if (!readable) err('「' + check.title + '」讲到 ' + check.count + ' 路，但没有在同一镜头中看清所有箭头，请调整镜头或路线时序');
       }
     }
     if (cinematic && S.atlas) {

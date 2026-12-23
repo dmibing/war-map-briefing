@@ -8,11 +8,15 @@ const MIME = {
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.otf': 'font/otf', '.mp4': 'video/mp4',
 };
 
-export async function serve({ engineDir, epDir, outDir }) {
+export async function serve({ engineDir, epDir, outDir, receiveFrame }) {
   const roots = [['/engine/', engineDir], ['/ep/', epDir]];
   if (outDir) roots.push(['/out/', outDir]);
   const server = http.createServer((req, res) => {
     const rel = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+    if (receiveFrame && rel === receiveFrame.path && req.method === 'POST') {
+      receiveFrame.write(req, res);
+      return;
+    }
     const hit = roots.find(([p]) => rel.startsWith(p));
     if (!hit) { res.writeHead(404); res.end('not found'); return; }
     const root = path.resolve(hit[1]), file = path.resolve(root, rel.slice(hit[0].length));

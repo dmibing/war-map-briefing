@@ -1,5 +1,7 @@
 // 成片自检：浏览器把 MP4 解回画面，与引擎同帧逐像素比较（由 verify.mjs 驱动，页面本身不主动执行）
 window.checkVideo = async (url, frames, fps, base = 0) => {
+  const source = document.getElementById('c');
+  const W = source.width, H = source.height, ctx = source.getContext('2d');
   const v = document.createElement('video');
   v.muted = true; v.preload = 'auto'; v.src = url;
   const wait = (ev, ms, what) => new Promise((res, rej) => {
