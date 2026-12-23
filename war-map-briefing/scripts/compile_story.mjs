@@ -11,6 +11,7 @@ const FPS = 30;
 const HUD_TOP_INSET = 120;
 const BEAT = 4;
 const CLOSING = 4;
+const MIN_CAMPAIGN_DURATION = 120;
 const CONTACT_DURATION = 5.6;
 const CAMERA_SETTLE = 1.12;
 const FACTIONS = { red: '#C8102E', blue: '#1E5FD8', dark: '#2B2F36' };
@@ -772,8 +773,12 @@ export function buildScene(episode, story) {
   const legend = { t0: coverDuration, t1: contentEnd, items: legendItems };
   const mismatch = inspectNarratedRoutes({ timestamp, captions, elements, legend }).find((check) => !check.matches.length);
   if (mismatch) throw new Error(narratedRouteError(mismatch));
+  const duration = contentEnd + closingDuration;
+  if (scope === 'campaign' && duration < MIN_CAMPAIGN_DURATION) {
+    throw new Error(`完整战役成片时长为 ${duration} 秒，至少需要 ${MIN_CAMPAIGN_DURATION} 秒（含封面和片尾）。请补充有史料依据的章节或字幕节拍。`);
+  }
   return {
-    id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration: contentEnd + closingDuration,
+    id: episode.id, w: WIDTH, h: HEIGHT, fps: FPS, duration,
     geo: 'geo/geo.json', presentation: 'cinematic', title, detailZoom, captionY: 1490, hudTopInset: HUD_TOP_INSET, watermark, cityStyles,
     ...(atlas ? { atlas } : {}),
     ...(opening ? { regionalOpening: opening } : {}),

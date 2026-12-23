@@ -27,6 +27,17 @@ test('sample compiles to a repeatable 123-second cinematic timeline with a 3-sec
   assert.ok(scene.captions.every((caption) => caption.t0 >= scene.cover.t1));
 });
 
+test('campaigns must reach 120 seconds including the cover and closing', () => {
+  const input = structuredClone(story);
+  const opening = input.chapters[0];
+  opening.captions.pop();
+  opening.command[0].beat = 2;
+  opening.control[1].beat = 2;
+  assert.throws(() => buildScene(episode, input), /成片时长为 119 秒，至少需要 120 秒/);
+  assert.equal(buildScene(episode, { ...input, cover: { duration: 4 } }).duration, 120);
+  assert.equal(buildScene(episode, { ...input, scope: 'action' }).duration, 119);
+});
+
 test('cover copy and duration can be configured but stay bounded', () => {
   const input = { ...story, cover: { subtitle: '晋北 · 1937', date: '1937年9月', duration: 4 } };
   const scene = buildScene(episode, input);
