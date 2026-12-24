@@ -365,3 +365,94 @@ test('two unknown casualty values are folded into one evidence-backed ending', (
   assert.equal(scene.end.statsNote, closing.statsNote);
   assert.equal(scene.duration - scene.end.t0, 6);
 });
+
+test('control areas add a zone entry to the header legend', () => {
+  const scene = buildScene(episode, story);
+  const zones = scene.elements.filter((element) => element.type === 'controlZone');
+  assert.ok(zones.length > 0);
+  assert.equal(scene.legend.items.slice(0, 2).filter((item) => item.kind === 'zone').length, 0);
+  const zoneItems = scene.legend.items.filter((item) => item.kind === 'zone');
+  assert.deepEqual(zoneItems.map((item) => item.faction).sort(), ['blue', 'red']);
+  for (const item of zoneItems) assert.match(item.label, /占领区|守备区/);
+});
+
+test('siege rings, event tags, timers and troop dots compile from motifs', () => {
+  const input = structuredClone(story);
+  const chapter = input.chapters.find((entry) => entry.kind === 'battle');
+  chapter.motifs.push(
+    { type: 'siege', faction: 'red', at: chapter.focus, radiusKm: 6, label: '合围' },
+    { type: 'eventTag', at: chapter.focus, text: '攻克义县·10.1', faction: 'red' },
+    { type: 'timer', at: chapter.focus, title: '总攻耗时', total: 31 },
+    { type: 'dots', faction: 'red', at: chapter.focus, count: 24, spreadKm: 4 },
+  );
+  const scene = buildScene(episode, input);
+  const siege = scene.elements.find((element) => element.type === 'siege');
+  assert.equal(siege.faction, 'red');
+  assert.equal(siege.radiusKm, 6);
+  assert.equal(siege.label, '合围');
+  assert.equal(scene.elements.find((element) => element.type === 'eventTag').text, '攻克义县·10.1');
+  const timer = scene.elements.find((element) => element.type === 'timer');
+  assert.equal(timer.total, 31);
+  assert.equal(timer.unit, '小时');
+  assert.equal(scene.elements.find((element) => element.type === 'dots').count, 24);
+});
+
+test('new motif fields stay bounded and reject style overrides', () => {
+  const few = structuredClone(story);
+  const battle = few.chapters.find((entry) => entry.kind === 'battle');
+  battle.motifs.push({ type: 'dots', faction: 'red', at: battle.focus, count: 2, spreadKm: 4 });
+  assert.throws(() => buildScene(episode, few), /count/);
+  const styled = structuredClone(story);
+  const other = styled.chapters.find((entry) => entry.kind === 'battle');
+  other.motifs.push({ type: 'siege', faction: 'red', at: other.focus, radiusKm: 6, color: '#ffffff' });
+  assert.throws(() => buildScene(episode, styled), /不是输入字段/);
+});
+
+test('a captured place changes hands on its beat', () => {
+  const input = structuredClone(story);
+  const place = episode.places.find((entry) => entry.cls === 'city');
+  input.chapters[0].capture = [{ place: place.name, faction: 'red', beat: 2 }];
+  const scene = buildScene(episode, input);
+  const capture = scene.elements.find((element) => element.type === 'capture');
+  assert.equal(capture.place, place.name);
+  assert.equal(capture.faction, 'red');
+  assert.ok(capture.t0 >= scene.timestamp[0].t0);
+  const bad = structuredClone(story);
+  bad.chapters[0].capture = [{ place: '并不存在的地名', faction: 'red' }];
+  assert.throws(() => buildScene(episode, bad), /episode\.places/);
+});
+
+test('the top progress bar and locator inset are optional and validated', () => {
+  const input = structuredClone(story);
+  input.progress = { labels: input.chapters.map((chapter) => chapter.title.slice(0, 4)) };
+  input.inset = { label: '战区位置' };
+  const scene = buildScene(episode, input);
+  assert.equal(scene.progress.nodes.length, input.chapters.length);
+  assert.equal(scene.progress.nodes[0].t, scene.timestamp[0].t0);
+  assert.deepEqual(scene.inset.bbox, episode.areas[0].bbox);
+  assert.equal(scene.inset.label, '战区位置');
+  const wrong = structuredClone(story);
+  wrong.progress = { labels: ['只有一个节点'] };
+  assert.throws(() => buildScene(episode, wrong), /一一对应/);
+});
+
+test('the closing archive card extends the ending', () => {
+  const input = structuredClone(story);
+  input.closing = {
+    ...input.closing,
+    archive: {
+      title: '战局量化档案',
+      rows: [
+        { label: '历时范围', value: '1937年9月24日—25日' },
+        { label: '双方兵力', value: '八路军约1.2万人 · 日军约1万人' },
+      ],
+    },
+  };
+  const scene = buildScene(episode, input);
+  assert.equal(scene.end.archive.rows.length, 2);
+  assert.equal(scene.end.archiveEnd, scene.end.t0 + 6);
+  assert.equal(scene.duration, 129);
+  const bad = structuredClone(story);
+  bad.closing = { ...bad.closing, archive: { title: '档案', rows: [{ label: '只有一行', value: '不够' }] } };
+  assert.throws(() => buildScene(episode, bad), /2–5 行/);
+});

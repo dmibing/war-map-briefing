@@ -136,6 +136,19 @@ for (let i = 0; i < ts.length; i++) {
   if (ts[i].text && textW(ts[i].text, 46) > W * 0.55) err('时间戳「' + ts[i].text + '」太宽，会撞上右上角图例');
 }
 if (S.legend && !(Array.isArray(S.legend.items) && S.legend.items.length)) err('legend.items 不能为空');
+if (S.progress) {
+  if (!(num(S.progress.t0) && num(S.progress.t1) && S.progress.t0 < S.progress.t1)) err('progress 的 t0 / t1 不合法');
+  if (!Array.isArray(S.progress.nodes) || !S.progress.nodes.length) err('progress.nodes 不能为空');
+  else for (const [i, node] of S.progress.nodes.entries()) {
+    if (!num(node.t) || typeof node.label !== 'string' || !node.label) err('progress.nodes[' + i + '] 需要 t 与 label');
+  }
+}
+if (S.inset) {
+  const box = S.inset.bbox;
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || !(box[0] < box[2] && box[1] < box[3])) {
+    err('inset.bbox 需按西、南、东、北给出有效范围');
+  }
+}
 
 // 元素
 const TYPES = {
@@ -144,8 +157,10 @@ const TYPES = {
   controlZone: ['path', 't0', 't1', 'faction', 'name'],
   arrow: ['path', 't0'], unit: ['label', 't0'], flag: ['at', 't0', 't1', 'faction'], card: ['at', 'title', 'lines', 't0'], pulse: ['at', 't0'], riverGlow: ['name', 't0'], mark: ['at', 'text', 't0'],
   squad: ['faction', 'at', 't0'], trench: ['faction', 'path', 't0'], artillery: ['faction', 'at', 't0'], bridge: ['from', 'to', 't0'], wall: ['owner', 'at', 't0'], smoke: ['at', 't0'],
+  siege: ['faction', 'at', 't0', 'radiusKm'], eventTag: ['at', 'text', 't0'], timer: ['at', 'title', 'total', 't0'],
+  dots: ['faction', 'at', 't0', 'count'], capture: ['faction', 'at', 't0', 'place'],
 };
-const FACTION_REQUIRED = ['squad', 'trench', 'artillery'];
+const FACTION_REQUIRED = ['squad', 'trench', 'artillery', 'siege', 'dots'];
 const FACTIONS = ['red', 'blue', 'dark'];
 const els = S.elements || [];
 const boxes = [];
@@ -169,6 +184,12 @@ for (const [i, e] of els.entries()) {
       if (!num(e.stateAt) || e.stateAt <= e.t0) err('elements[' + i + ']（wall）写了 fallenTo 就要给 stateAt（大于 t0 的失守时刻）');
     }
   }
+  if (e.type === 'siege' && !(num(e.radiusKm) && e.radiusKm > 0)) err('elements[' + i + ']（siege）的 radiusKm 必须是正数公里');
+  if (e.type === 'dots' && !(Number.isInteger(e.count) && e.count >= 3 && e.count <= 60)) err('elements[' + i + ']（dots）的 count 需为 3–60 的整数');
+  if (e.type === 'dots' && !(num(e.spreadKm) && e.spreadKm > 0)) err('elements[' + i + ']（dots）的 spreadKm 必须是正数公里');
+  if (e.type === 'timer' && !(num(e.total) && e.total > 0)) err('elements[' + i + ']（timer）的 total 必须是正数');
+  if (e.type === 'capture' && typeof e.place !== 'string') err('elements[' + i + ']（capture）的 place 必须是地名');
+  if (e.type === 'eventTag' && typeof e.text !== 'string') err('elements[' + i + ']（eventTag）的 text 必须是文字');
   if (e.type === 'squad' || e.type === 'artillery') {
     if (e.target !== undefined && !(pt(e.target) && inBox(e.target))) err('elements[' + i + ']（' + e.type + '）的 target ' + JSON.stringify(e.target) + ' 在底图范围外');
     if (e.count !== undefined && !(Number.isInteger(e.count) && e.count >= 1 && e.count <= 24)) warn('elements[' + i + ']（squad）的 count 建议写 1–24 的整数');

@@ -32,6 +32,10 @@ const MOTIF_FIELDS = {
   mark: ['at', 'text'],
   pulse: ['at'],
   riverGlow: ['name'],
+  siege: ['faction', 'at', 'radiusKm', 'label'],
+  eventTag: ['at', 'text', 'faction'],
+  timer: ['at', 'title', 'total', 'unit'],
+  dots: ['faction', 'at', 'count', 'spreadKm'],
 };
 
 const round = (n) => Math.round(n * 1000) / 1000;
@@ -222,6 +226,39 @@ function compileMotif(input, location, chapter, point) {
       return { ...cue, at: point(input.at, location + '.at'), color: '#9D332D' };
     case 'riverGlow':
       return { ...cue, name: displayText(input.name, location + '.name', 18), width: 8 };
+    case 'siege': {
+      const marker = {
+        ...cue,
+        t1: round(chapter.contentEnd - 0.15),
+        faction: faction(['red', 'blue']),
+        at: point(input.at, location + '.at'),
+        radiusKm: bounded(input.radiusKm, location + '.radiusKm', 0.4, 60),
+      };
+      if (input.label !== undefined) marker.label = displayText(input.label, location + '.label', 10);
+      return marker;
+    }
+    case 'eventTag':
+      return { ...cue, at: point(input.at, location + '.at'), text: displayText(input.text, location + '.text', 14), faction: faction() };
+    case 'timer':
+      return {
+        ...cue,
+        t1: round(chapter.contentEnd - 0.15),
+        at: point(input.at, location + '.at'),
+        title: displayText(input.title, location + '.title', 12),
+        total: bounded(input.total, location + '.total', 1, 999),
+        unit: input.unit === undefined ? '小时' : displayText(input.unit, location + '.unit', 4),
+      };
+    case 'dots': {
+      if (!Number.isInteger(input.count)) throw new Error(location + '.count 需要整数');
+      return {
+        ...cue,
+        t1: round(chapter.contentEnd - 0.15),
+        faction: faction(['red', 'blue']),
+        at: point(input.at, location + '.at'),
+        count: bounded(input.count, location + '.count', 3, 60),
+        spreadKm: bounded(input.spreadKm, location + '.spreadKm', 0.3, 40),
+      };
+    }
   }
 }
 
@@ -430,7 +467,7 @@ export function buildScene(episode, story) {
     if (place.cls !== 'city') throw new Error(where + ' 仅用于 city 地点');
     return [[place.name, choices(place.cityStyle, where, ['walled', 'open'])]];
   }));
-  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters', 'cover', 'enemy', 'strength']);
+  fields(story, 'story', ['version', 'scope', 'title', 'watermark', 'detailZoom', 'legend', 'armies', 'closing', 'chapters', 'cover', 'enemy', 'strength', 'progress', 'inset']);
   const regionalOpening = compileRegionalOpening(episode, point, placeNames);
   const version = choices(story.version ?? 1, 'story.version', [1, 2]);
   const atlas = version === 2 ? compileAtlas(episode.atlas, point) : null;
@@ -478,11 +515,11 @@ export function buildScene(episode, story) {
     const army = armies[faction] === undefined ? inferred : choices(armies[faction], 'story.armies.' + faction, Object.keys(ARMY_COLORS));
     if (inferred && inferred !== army) throw new Error('阵营名称「' + label + '」与 story.armies 冲突');
     if (army) factionColors[faction] = ARMY_COLORS[army];
-    return { color: factionColors[faction] ?? FACTIONS[faction], label, ...(strength[faction] ? { strength: strength[faction] } : {}) };
+    return { color: factionColors[faction] ?? FACTIONS[faction], faction, label, ...(strength[faction] ? { strength: strength[faction] } : {}) };
   });
   if (legendItems[0].label === legendItems[1].label) throw new Error('story.legend 的两方名称需区分');
   const closing = story.closing ?? {};
-  fields(closing, 'story.closing', ['line', 'sub', 'context', 'stats', 'statsNote']);
+  fields(closing, 'story.closing', ['line', 'sub', 'context', 'stats', 'statsNote', 'archive']);
   const closingLine = displayText(closing.line ?? title, 'story.closing.line', 15);
   const closingSub = closing.sub === undefined ? undefined : displayText(closing.sub, 'story.closing.sub', 22);
   const closingContext = closing.context === undefined ? undefined : displayText(closing.context, 'story.closing.context', 22);
@@ -498,7 +535,23 @@ export function buildScene(episode, story) {
   if (stats.length && (!closing.statsNote || stats[0].label === stats[1].label)) throw new Error('伤亡卡须标明双方并注明来源口径');
   const statsNote = stats.length ? displayText(closing.statsNote, 'story.closing.statsNote', 30) : undefined;
   const summaryOnly = stats.length === 2 && stats.every(({ value }) => /^(?:伤亡|数字|人数)?(?:不详|未详|待考|不明|未见可靠数据)$/.test(value));
-  const closingDuration = summaryOnly ? 6 : stats.length ? 12 : CLOSING;
+  let archive;
+  if (closing.archive !== undefined) {
+    fields(closing.archive, 'story.closing.archive', ['title', 'rows']);
+    if (!Array.isArray(closing.archive.rows) || closing.archive.rows.length < 2 || closing.archive.rows.length > 5) {
+      throw new Error('story.closing.archive.rows 需要 2–5 行');
+    }
+    archive = {
+      title: displayText(closing.archive.title ?? title, 'story.closing.archive.title', 16),
+      rows: closing.archive.rows.map((row, i) => {
+        const where = 'story.closing.archive.rows[' + i + ']';
+        fields(row, where, ['label', 'value']);
+        return { label: displayText(row.label, where + '.label', 8), value: displayText(row.value, where + '.value', 22) };
+      }),
+    };
+  }
+  const archiveDuration = archive ? 6 : 0;
+  const closingDuration = archiveDuration + (summaryOnly ? 6 : stats.length ? 12 : CLOSING);
   if (!Array.isArray(story.chapters) || story.chapters.length < 2) throw new Error('story.chapters 至少需要开场和结局两个章节');
 
   const camera = [];
@@ -510,7 +563,7 @@ export function buildScene(episode, story) {
   let deploymentAt = coverDuration + 1.8;
   for (const [i, input] of story.chapters.entries()) {
     const location = '第 ' + (i + 1) + ' 章';
-    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', 'controlOverview', ...(atlas ? ['command', 'cooperation', 'airSupport', 'control'] : [])]);
+    fields(input, location, ['title', 'date', 'kind', 'focus', 'zoom', 'captions', 'motifs', 'engagement', 'controlOverview', 'capture', ...(atlas ? ['command', 'cooperation', 'airSupport', 'control'] : [])]);
     const kind = choices(input.kind, location + '.kind', KINDS);
     const last = i === story.chapters.length - 1;
     if (i === 0 && kind !== 'overview') throw new Error('首章 kind 必须为 overview');
@@ -590,6 +643,21 @@ export function buildScene(episode, story) {
       controlSides.add(zone.faction);
       chapterZones.push(zone);
     }
+    const captures = input.capture ?? [];
+    if (!Array.isArray(captures) || captures.length > 6) throw new Error(location + '.capture 需要至多六项的数组');
+    captures.forEach((entry, j) => {
+      const where = location + '.capture[' + j + ']';
+      fields(entry, where, ['place', 'faction', 'beat']);
+      if (!placeNames.includes(entry.place)) throw new Error(where + '.place 需为 episode.places 中的地名');
+      const beat = chapterBeat(entry.beat ?? 1, where + '.beat', chapter.count);
+      elements.push({
+        type: 'capture',
+        place: entry.place,
+        faction: choices(entry.faction, where + '.faction', ['red', 'blue']),
+        at: point(entry.place, where + '.place'),
+        t0: round(chapter.t0 + (beat - 1) * BEAT + (beat === 1 ? 1.1 : 0.2)),
+      });
+    });
     const occupied = chapterZones.filter((zone) => zone.status === 'occupied');
     hasOccupiedArea ||= occupied.length > 0;
     let overviewAt;
@@ -662,7 +730,7 @@ export function buildScene(episode, story) {
       }
     }
     camera.push({ t: t1, center: [...focus], zoom: round(zoom + ZOOM_DRIFT[kind]), ease: 'linear' });
-    const previewAt = last ? contentEnd + (summaryOnly ? 3 : stats.length ? 9 : 2) :
+    const previewAt = last ? contentEnd + (archive ? 3 : summaryOnly ? 3 : stats.length ? 9 : 2) :
       contact ? contactPreview(contact, t0) : overviewPreview(motifs, focusPulse);
     timestamp.push({ t0, t1, text: date, chapter: chapterTitle, kind, focus: [...focus], previewAt, ...(overviewAt === undefined ? {} : { overviewAt }) });
     input.captions.forEach((lines, j) => {
@@ -768,9 +836,54 @@ export function buildScene(episode, story) {
   const end = { t0: contentEnd, line: closingLine };
   if (closingSub !== undefined) end.sub = closingSub;
   if (closingContext !== undefined) end.context = closingContext;
+  if (archive) Object.assign(end, { archive, archiveEnd: round(contentEnd + archiveDuration) });
   if (summaryOnly) Object.assign(end, { summaryOnly, statsNote });
-  else if (stats.length) Object.assign(end, { stats, statsNote, messageAt: contentEnd + 6 });
-  const legend = { t0: coverDuration, t1: contentEnd, items: legendItems };
+  else if (stats.length) Object.assign(end, { stats, statsNote, messageAt: round(contentEnd + archiveDuration + 6) });
+  // 控制区图例：让观众知道斜线色块代表哪一方占了哪块地
+  const zoneItems = [];
+  for (const faction of ['red', 'blue']) {
+    const zones = elements.filter((element) => element.type === 'controlZone' && element.faction === faction);
+    if (!zones.length) continue;
+    const base = legendItems.find((item) => item.faction === faction);
+    const kind = zones.some((zone) => zone.status === 'occupied') ? '占领区' : '守备区';
+    const combined = base.label + kind;
+    zoneItems.push({
+      color: base.color,
+      faction,
+      kind: 'zone',
+      label: textUnits(combined) <= 12 ? combined : kind,
+    });
+  }
+  const legend = { t0: coverDuration, t1: contentEnd, items: [...legendItems, ...zoneItems] };
+  let progress;
+  if (story.progress !== undefined) {
+    fields(story.progress, 'story.progress', ['labels']);
+    if (!Array.isArray(story.progress.labels) || story.progress.labels.length !== timestamp.length) {
+      throw new Error('story.progress.labels 需要与章节一一对应，共 ' + timestamp.length + ' 项');
+    }
+    progress = {
+      t0: coverDuration,
+      t1: contentEnd,
+      nodes: timestamp.map((chapter, i) => ({
+        t: chapter.t0,
+        label: displayText(story.progress.labels[i], 'story.progress.labels[' + i + ']', 8),
+      })),
+    };
+  }
+  let inset;
+  if (story.inset !== undefined) {
+    fields(story.inset, 'story.inset', ['bbox', 'label']);
+    const box = story.inset.bbox ?? episode.areas[0].bbox;
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || !(box[0] < box[2] && box[1] < box[3])) {
+      throw new Error('story.inset.bbox 需要按西、南、东、北给出有效范围');
+    }
+    inset = {
+      t0: coverDuration,
+      t1: contentEnd,
+      bbox: [...box],
+      ...(story.inset.label === undefined ? {} : { label: displayText(story.inset.label, 'story.inset.label', 10) }),
+    };
+  }
   const mismatch = inspectNarratedRoutes({ timestamp, captions, elements, legend }).find((check) => !check.matches.length);
   if (mismatch) throw new Error(narratedRouteError(mismatch));
   const duration = contentEnd + closingDuration;
@@ -786,6 +899,8 @@ export function buildScene(episode, story) {
     cover, deploymentAt,
     ...(warnings.length ? { warnings } : {}),
     camera, timestamp, legend, captions, elements, end,
+    ...(progress ? { progress } : {}),
+    ...(inset ? { inset } : {}),
   };
 }
 

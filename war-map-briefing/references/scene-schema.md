@@ -77,11 +77,13 @@
 | captionY | number | 字幕第一行的中心 y，默认 1250 |
 | camera | array | 镜头关键帧，见下 |
 | timestamp | array | 左上角时间戳：`{ t0, t1, text }`，不重叠 |
-| legend | object | 右上角图例：`{ t0, t1, items: [{ color, label, strength? }] }` |
+| legend | object | 右上角图例：`{ t0, t1, items: [{ color, label, strength?, faction?, kind? }] }`。`faction` 让色块取阵营色；`kind: "zone"` 画成控制区样式（浅底、斜线、虚线边） |
+| progress | object | 可选，顶栏进度条：`{ t0, t1, nodes: [{ t, label }] }`。节点按时间排在顶栏，已到达的节点填实 |
+| inset | object | 可选，右上角小地图：`{ t0, t1, bbox: [西, 南, 东, 北], label? }`。按 `bbox` 自适应取景，用红框标出当前镜头范围；只画河流与城市、县城、关隘点位 |
 | captions | array | 字幕，见下 |
 | elements | array | 地图元素，见下 |
 | explosions | array | 爆炸：`{ t, at: [经度, 纬度], scale?, seed?, shake?, kind?, smoke?, wind?, linger? }`。冲击波、火球、火星、随风烟柱加地面焦痕，烟柱约 5 秒、焦痕约 6 秒；`kind: "fire"` 火球更久；`smoke` 是烟量倍数；`wind` 是每秒像素风向；`linger` 是总时长 |
-| end | object | 结语与数字卡：`{ t0, y?, stats?: [{ label, value, color }], line?, lineSize?, sub? }` |
+| end | object | 结语与数字卡：`{ t0, y?, archive?: { title, rows: [{ label, value }] }, archiveEnd?, stats?: [{ label, value, color }], messageAt?, line?, lineSize?, sub? }`。有 `archive` 时先显示量化档案卡到 `archiveEnd`，再显示伤亡卡到 `messageAt`，最后显示结语 |
 
 ### camera
 
@@ -115,12 +117,17 @@
 | bridge | `from`, `to`, `t0`, `t1?`, `build?`, `style?`, `width?`, `label?` | 浮桥 / 栈桥：从 `from` 向 `to` 逐段铺开，`build` 是搭建秒数（默认 3）；`style: "timber"` 不画浮桥船 |
 | wall | `owner`, `at`, `t0`, `t1?`, `fallenTo?`, `stateAt?`, `size?`, `label?` | 城墙：城垛、城门和旗。写了 `fallenTo` 就要给 `stateAt`，到点换旗并留焦痕 |
 | smoke | `at`, `t0`, `t1?`, `scale?`, `wind?`, `seed?` | 持续烟柱：城头或阵地起火，循环上升 |
+| siege | `faction`, `at`, `radiusKm`, `t0`, `t1?`, `label?` | 围城圈：阵营色虚线环加向内短齿，`radiusKm` 为半径公里数（正数） |
+| eventTag | `at`, `text`, `t0`, `t1?`, `faction?` | 事件斜标签，用引线连到地点；`faction` 为 `dark` 时用中性棕 |
+| timer | `at`, `title`, `total`, `t0`, `t1?`, `unit?` | 计时卡：`total` 为终值（正数），数字在 t0 到 t1 之间从 0 走到 `total`，`unit` 默认「小时」 |
+| dots | `faction`, `at`, `count`, `spreadKm`, `t0`, `t1?` | 兵力点阵：`count` 为 3–60 的整数，`spreadKm` 为散布半径公里数（正数） |
+| capture | `faction`, `at`, `place`, `t0` | 地点易手：从 t0 起把 `place` 的地名改成该阵营色，城市另加同色环；同一地点后写的覆盖先写的 |
 
 `faction` 取 `red`、`blue`、`dark`。颜色只区分阵营：同一方在整片里只用一种颜色。
 
 ## 阵营确认
 
-- `squad`、`trench`、`artillery` 必须显式写 `faction`，不写就是错：阵营不能靠默认色，标错阵营比不画更糟。
+- `squad`、`trench`、`artillery`、`siege`、`dots` 必须显式写 `faction`，不写就是错：阵营不能靠默认色，标错阵营比不画更糟。
 - 队旗形状区分阵营：红方三角旗，蓝方方旗；`style: "figure"` 时红方圆顶钢盔、蓝方平顶钢盔。
 - `wall` 用 `owner` 写守方，`fallenTo` 写攻方；只写 `fallenTo` 不写 `stateAt` 会被 lint 拦下。
 - lint 会拿同一时段最近的番号牌比对：阵营不一致就报警告，先确认是标反了还是两支不同的部队。

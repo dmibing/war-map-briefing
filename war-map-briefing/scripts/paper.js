@@ -244,21 +244,26 @@ function drawAtlasControlZones(t) {
     ctx.save();
     atlasPath(points); ctx.closePath();
     const occupied = zone.status === 'occupied';
-    ctx.globalAlpha = fade * (occupied ? 0.12 : 0.10);
+    ctx.globalAlpha = fade * (occupied ? 0.30 : 0.19);
     ctx.fillStyle = color;
     ctx.fill();
     ctx.save();
     ctx.clip();
     ctx.strokeStyle = color;
-    ctx.lineWidth = (occupied ? 2 : 1.5) * K;
-    ctx.globalAlpha = fade * (occupied ? 0.48 : 0.31);
+    ctx.lineWidth = (occupied ? 2.4 : 1.8) * K;
+    ctx.globalAlpha = fade * (occupied ? 0.62 : 0.42);
     ctx.beginPath();
-    const spacing = (occupied ? 12 : 16) * K;
+    const spacing = (occupied ? 11 : 15) * K;
     const height = bottom - top;
     for (let x = Math.floor((left - height) / spacing) * spacing; x <= right + height; x += spacing) {
       ctx.moveTo(x, top);
       ctx.lineTo(x + height, bottom);
     }
+    ctx.stroke();
+    // 内缘再压一圈同色晕边：远景也能一眼分出哪块地是谁的
+    ctx.globalAlpha = fade * (occupied ? 0.36 : 0.24);
+    ctx.lineWidth = 18 * K;
+    atlasPath(points); ctx.closePath();
     ctx.stroke();
     ctx.restore();
 
@@ -731,12 +736,34 @@ function layoutAtlasPlaces(t) {
   }
   return labels;
 }
+function captureAt(p, t) {
+  let faction = null;
+  for (const e of S.elements || []) {
+    if (e.type !== 'capture' || t < e.t0) continue;
+    const hit = e.place ? e.place === p.name : (Math.abs(e.at[0] - p.at[0]) < 1e-6 && Math.abs(e.at[1] - p.at[1]) < 1e-6);
+    if (hit) faction = e.faction;
+  }
+  return faction;
+}
+function placeColorAt(p, t) {
+  const holder = captureAt(p, t);
+  return holder ? factionColor(holder) : (p.color || ATLAS.ink);
+}
 function drawAtlasPlaces(labels, t) {
   const openingEnd = S.regionalOpening?.end;
   for (const { p, x, y, dx, size, water, prominent, side, labelY } of labels) {
-    const color = p.color || ATLAS.ink;
+    const holder = captureAt(p, t);
+    const color = holder ? factionColor(holder) : (p.color || ATLAS.ink);
     ctx.save();
     if (openingEnd) ctx.globalAlpha = E(t, openingEnd - 1, openingEnd);
+    if (holder && p.cls === 'city') {
+      // 易手后的城市加一圈占领方颜色的环，和地名变色一起交代归属变化
+      ctx.strokeStyle = factionColor(holder);
+      ctx.lineWidth = 3 * K;
+      ctx.beginPath();
+      ctx.arc(x, y, cityIconHalf(p) + 8 * K, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     if (p.cls !== 'city' && PL[p.cls]?.r !== 0) {
       ctx.fillStyle = '#FAEED1';
       ctx.strokeStyle = color;
@@ -2044,16 +2071,184 @@ function routeAnnotationBoxes(t, routes) {
   }
   return boxes;
 }
+function drawSiege(s, t) {
+  if (t < s.t0 || t > (s.t1 ?? Infinity)) return;
+  const [x, y] = P(s.at[0], s.at[1]);
+  const lat = s.at[1] * Math.PI / 180;
+  const r = s.radiusKm * 1000 * CAM.s / (40075017 * Math.cos(lat));
+  if (r < 6 * K) return;
+  const a = easeOut(E(t, s.t0, s.t0 + 0.6)) * (s.t1 ? 1 - E(t, s.t1 - 0.3, s.t1) : 1);
+  const color = factionColor(s.faction);
+  ctx.save();
+  ctx.globalAlpha = clamp(a, 0, 1);
+  ctx.setLineDash([12 * K, 8 * K]);
+  ctx.strokeStyle = '#FAF4E8'; ctx.lineWidth = 7 * K;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = 3.4 * K; ctx.stroke();
+  ctx.setLineDash([]);
+  // 向内的短齿表示围困方的阻击线
+  const teeth = Math.max(12, Math.round(r / (14 * K)));
+  ctx.lineWidth = 3 * K;
+  ctx.beginPath();
+  for (let i = 0; i < teeth; i++) {
+    const ang = (i / teeth) * Math.PI * 2;
+    ctx.moveTo(x + Math.cos(ang) * r, y + Math.sin(ang) * r);
+    ctx.lineTo(x + Math.cos(ang) * (r - 11 * K), y + Math.sin(ang) * (r - 11 * K));
+  }
+  ctx.stroke();
+  if (s.label) text(s.label, x, y - r - 20 * K, { size: 22, color, align: 'center', haloW: 6 });
+  ctx.restore();
+}
+function eventTagBox(m) {
+  const [x, y] = P(m.at[0], m.at[1]);
+  ctx.font = '700 ' + Math.round(24 * K) + 'px ' + FONT;
+  const w = ctx.measureText(m.text).width + 30 * K, h = 40 * K;
+  const cx = clamp(x, w / 2 + 40 * K, W - w / 2 - 40 * K);
+  const cy = clamp(y - 46 * K, atlasY(250) * K, H - 520 * K);
+  return { x: cx - w / 2 - 8 * K, y: cy - h / 2 - 8 * K, w: w + 16 * K, h: h + 16 * K };
+}
+function drawEventTag(m, t) {
+  if (t < m.t0 || t > (m.t1 ?? Infinity)) return;
+  const [x, y] = P(m.at[0], m.at[1]);
+  const a = easeOut(E(t, m.t0, m.t0 + 0.3)) * (m.t1 ? 1 - E(t, m.t1 - 0.25, m.t1) : 1);
+  const color = m.faction && m.faction !== 'dark' ? factionColor(m.faction) : '#864431';
+  ctx.save();
+  ctx.globalAlpha = clamp(a, 0, 1);
+  ctx.font = '700 ' + Math.round(24 * K) + 'px ' + FONT;
+  const w = ctx.measureText(m.text).width + 30 * K, h = 40 * K;
+  const cx = clamp(x, w / 2 + 40 * K, W - w / 2 - 40 * K);
+  const cy = clamp(y - 46 * K, atlasY(250) * K, H - 520 * K);
+  ctx.strokeStyle = '#695843'; ctx.lineWidth = 2 * K;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cx, cy + h / 2); ctx.stroke();
+  ctx.translate(cx, cy); ctx.rotate(-0.09);
+  ctx.fillStyle = color; roundRect(ctx, -w / 2, -h / 2, w, h, 5 * K); ctx.fill();
+  ctx.fillStyle = '#FFF8EA'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(m.text, 0, 0);
+  ctx.restore();
+}
+function drawDots(d, t) {
+  if (t < d.t0 || t > (d.t1 ?? Infinity)) return;
+  const [x, y] = P(d.at[0], d.at[1]);
+  const lat = d.at[1] * Math.PI / 180;
+  const spread = d.spreadKm * 1000 * CAM.s / (40075017 * Math.cos(lat));
+  const color = factionColor(d.faction);
+  const rnd = mulberry32(Math.round(d.at[0] * 1000) * 31 + Math.round(d.at[1] * 1000) * 17 + d.count);
+  const a = easeOut(E(t, d.t0, d.t0 + 0.5)) * (d.t1 ? 1 - E(t, d.t1 - 0.3, d.t1) : 1);
+  ctx.save();
+  ctx.globalAlpha = clamp(a, 0, 1);
+  ctx.strokeStyle = '#FAF4E8'; ctx.lineWidth = 1.6 * K;
+  for (let i = 0; i < d.count; i++) {
+    const ang = rnd() * Math.PI * 2, dist = Math.sqrt(rnd()) * spread;
+    const px = x + Math.cos(ang) * dist, py = y + Math.sin(ang) * dist * 0.72;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(px, py, 5.2 * K, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawTimer(c, t, protectedBoxes) {
+  if (t < c.t0 || t > (c.t1 ?? Infinity)) return;
+  const a = easeOut(E(t, c.t0, c.t0 + 0.35)) * (c.t1 ? 1 - E(t, c.t1 - 0.3, c.t1) : 1);
+  const [x, y] = P(c.at[0], c.at[1]);
+  const w = 400 * K, h = 150 * K;
+  const box = cinematic() ? atlasCardBox(x, y, w, h, protectedBoxes) : { x: clamp(x - w / 2, 24 * K, W - w - 24 * K), y: clamp(y - h - 60 * K, 190 * K, H - h - 420 * K), w, h };
+  if (!box) return;
+  protectedBoxes.push(box);
+  const elapsed = Math.round(c.total * E(t, c.t0, c.t1 ?? c.t0 + 3.85));
+  ctx.save();
+  ctx.globalAlpha = clamp(a, 0, 1);
+  ctx.strokeStyle = '#695843'; ctx.lineWidth = 2 * K;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(clamp(x, box.x + 14 * K, box.x + box.w - 14 * K), box.y + box.h); ctx.stroke();
+  ctx.fillStyle = '#FFFDF7'; roundRect(ctx, box.x, box.y, box.w, box.h, 8 * K); ctx.fill();
+  ctx.strokeStyle = 'rgba(134,68,49,0.55)'; ctx.lineWidth = 2 * K; ctx.stroke();
+  text(c.title, box.x + box.w / 2, box.y + 38 * K, { size: 26, color: '#4D554E', align: 'center', halo: null });
+  text(elapsed + ' / ' + c.total + ' ' + c.unit, box.x + box.w / 2, box.y + 98 * K, { size: 46, weight: 900, color: '#864431', align: 'center', halo: null });
+  ctx.restore();
+}
+function insetFrameBox() {
+  const inset = S.inset;
+  if (!inset) return null;
+  const size = 250 * K;
+  return { x: W - size - 40 * K, y: atlasY(262) * K, w: size, h: size };
+}
+function drawInset(t) {
+  const inset = S.inset;
+  const box = insetFrameBox();
+  if (!inset || !box || t < inset.t0 || t >= (inset.t1 ?? Infinity)) return;
+  const savedCam = CAM, savedVB = VB;
+  // 小地图固定覆盖整张底图范围，当前镜头用红框标出；预览与成片取景一致
+  const [west, south, east, north] = inset.bbox;
+  const [wx0, wy0] = merc(west, north, 0), [wx1, wy1] = merc(east, south, 0);
+  const zoom = Math.log2(Math.min(box.w / Math.max(1e-6, wx1 - wx0), box.h / Math.max(1e-6, wy1 - wy0)));
+  const center = [(west + east) / 2, (south + north) / 2];
+  const s = worldSize(zoom);
+  const [cx, cy] = merc(center[0], center[1], zoom);
+  ctx.save();
+  roundRect(ctx, box.x, box.y, box.w, box.h, 8 * K); ctx.clip();
+  ctx.fillStyle = ATLAS.paper; ctx.fillRect(box.x, box.y, box.w, box.h);
+  ctx.translate(box.x + box.w / 2 - W / 2, box.y + box.h / 2 - H / 2);
+  CAM = { z: zoom, zl: zoom, s, lat: center[1], lon: center[0], cx, cy };
+  const a0 = unproj(-60, -60), b0 = unproj(W + 60, H + 60);
+  VB = [a0[0], b0[1], b0[0], a0[1]];
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const r of GEO.rivers || []) {
+    ctx.strokeStyle = '#7196A0'; ctx.lineWidth = 1.6 * K;
+    strokeLines(r.lines.map((L) => ({ c: L })), false);
+  }
+  ctx.fillStyle = ATLAS.ink;
+  for (const p of PLACES) {
+    if (!['city', 'town', 'pass'].includes(p.cls)) continue;
+    const [px, py] = P(p.at[0], p.at[1]);
+    if (px < box.x - 400 * K || px > box.x + box.w + 400 * K) continue;
+    ctx.beginPath(); ctx.arc(px, py, (p.cls === 'city' ? 4 : 2.6) * K, 0, Math.PI * 2); ctx.fill();
+  }
+  // 当前镜头范围用红框标出
+  const [vx0, vy0] = P(savedVB[0], savedVB[3]);
+  const [vx1, vy1] = P(savedVB[2], savedVB[1]);
+  ctx.strokeStyle = '#C8102E'; ctx.lineWidth = 2.6 * K;
+  ctx.strokeRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+  ctx.restore();
+  CAM = savedCam; VB = savedVB;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(46,39,30,0.55)'; ctx.lineWidth = 2 * K;
+  roundRect(ctx, box.x, box.y, box.w, box.h, 8 * K); ctx.stroke();
+  ctx.fillStyle = 'rgba(245,236,217,0.94)';
+  ctx.fillRect(box.x, box.y, box.w, 34 * K);
+  atlasText(inset.label || '战区位置', (box.x + box.w / 2) / K, (box.y + 17) / K, 19, 220, { align: 'center', color: '#282B24' });
+  ctx.restore();
+}
+function drawAtlasProgress(p, t) {
+  if (!p || t < p.t0 || t >= (p.t1 ?? Infinity)) return;
+  const x0 = 82 * K, x1 = 730 * K, y = atlasY(14) * K;
+  const span = (p.t1 - p.t0) || 1;
+  const u = clamp((t - p.t0) / span, 0, 1);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(90,81,69,0.32)'; ctx.lineWidth = 3 * K;
+  ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+  ctx.strokeStyle = '#864431'; ctx.lineWidth = 4 * K;
+  ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + (x1 - x0) * u, y); ctx.stroke();
+  for (const node of p.nodes) {
+    const nx = x0 + (x1 - x0) * clamp((node.t - p.t0) / span, 0, 1);
+    const done = t >= node.t;
+    ctx.fillStyle = done ? '#864431' : '#F5ECD9';
+    ctx.strokeStyle = '#864431'; ctx.lineWidth = 2 * K;
+    ctx.beginPath(); ctx.arc(nx, y, 5.5 * K, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    atlasText(node.label, nx / K, (y / K) + 19, 15, 110, { align: 'center', color: done ? '#864431' : '#5A5145' });
+  }
+  ctx.restore();
+}
 function drawElements(t, routes, layoutOnly) {
   const el = S.elements || [];
   if (openingMapOnly(t)) return;
   if (!layoutOnly) {
     for (const e of el) if (e.type === 'riverGlow') drawRiverGlow(e, t);
     for (const e of el) if (e.type === 'trench') drawTrench(e, t);
+    for (const e of el) if (e.type === 'siege') drawSiege(e, t);
+    for (const e of el) if (e.type === 'dots') drawDots(e, t);
     for (const e of el) if (e.type === 'bridge') drawBridge(e, t);
     for (const e of el) if (e.type === 'wall') drawWall(e, t);
     for (const e of el) if (e.type === 'pulse') drawPulse(e, t);
     for (const e of el) if (e.type === 'mark') drawMark(e, t);
+    for (const e of el) if (e.type === 'eventTag') drawEventTag(e, t);
     ctx.save();
     ctx.translate(...shakeAt(t));
     for (const e of el) if (e.type === 'artillery') drawArtillery(e, t);
@@ -2081,6 +2276,7 @@ function drawElements(t, routes, layoutOnly) {
     drawFlag(e, t, position.x, position.y, isOld ? 0.52 : 1);
   }
   for (const e of el) if (e.type === 'card') drawCard(e, t, protectedBoxes);
+  for (const e of el) if (e.type === 'timer') drawTimer(e, t, protectedBoxes);
 }
 function richLine(str, hl, cx, y, size, atlas = false) {
   const re = hl.length ? new RegExp('(' + hl.map(esc).join('|') + ')', 'g') : null;
@@ -2126,20 +2322,39 @@ function drawAtlasHeader(t, chapter) {
   atlasText(chapter?.chapter || S.title, 82, atlasY(113), 45, 640, { color: primary });
   atlasText(chapter?.text, 82, atlasY(163), 25, 630, { color: secondary });
   if (S.watermark) atlasText(S.watermark, 82, atlasY(203), 18, 665, { color: secondary });
+  drawAtlasProgress(S.progress, t);
 
   const legend = S.legend;
   if (!legend || t < legend.t0 || t >= (legend.t1 ?? Infinity)) return;
   ctx.save();
   ctx.fillStyle = 'rgba(98,76,47,0.32)';
-  ctx.fillRect(775 * K, atlasY(54) * K, K, Math.min(130, 17 + 46 * legend.items.length) * K);
+  ctx.fillRect(775 * K, atlasY(54) * K, K, Math.min(200, 17 + 46 * legend.items.length) * K);
   legend.items.forEach((item, i) => {
     const y = atlasY(76 + i * 40);
     const fallback = item.color === FAC.red.color ? ATLAS.red : item.color === FAC.blue.color ? ATLAS.blue : item.color;
-    ctx.fillStyle = item.faction ? factionColor(item.faction) : fallback;
-    ctx.strokeStyle = 'rgba(46,39,30,0.28)';
-    ctx.lineWidth = K;
-    roundRect(ctx, 801 * K, (y - 6) * K, 28 * K, 12 * K, 2 * K);
-    ctx.fill(); ctx.stroke();
+    const swatch = item.faction ? factionColor(item.faction) : fallback;
+    if (item.kind === 'zone') {
+      // 控制区图例与地图同一种画法：浅底 + 斜线 + 虚线边
+      ctx.save();
+      ctx.globalAlpha = 0.30; ctx.fillStyle = swatch;
+      roundRect(ctx, 801 * K, (y - 8) * K, 28 * K, 16 * K, 2 * K); ctx.fill();
+      ctx.clip();
+      ctx.globalAlpha = 0.62; ctx.strokeStyle = swatch; ctx.lineWidth = 1.6 * K;
+      ctx.beginPath();
+      for (let hx = 793 * K; hx <= 831 * K; hx += 6 * K) { ctx.moveTo(hx, (y + 8) * K); ctx.lineTo(hx + 16 * K, (y - 8) * K); }
+      ctx.stroke();
+      ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = swatch; ctx.lineWidth = 2 * K; ctx.setLineDash([4 * K, 3 * K]);
+      roundRect(ctx, 801 * K, (y - 8) * K, 28 * K, 16 * K, 2 * K); ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = swatch;
+      ctx.strokeStyle = 'rgba(46,39,30,0.28)';
+      ctx.lineWidth = K;
+      roundRect(ctx, 801 * K, (y - 6) * K, 28 * K, 12 * K, 2 * K);
+      ctx.fill(); ctx.stroke();
+    }
     atlasText(item.label, 844, y, 23, item.strength ? 101 : 172, { color: primary });
     if (item.strength) atlasText(item.strength, 1018, y, 19, 60, { align: 'right', color: secondary });
   });
@@ -2187,8 +2402,10 @@ function drawAtlasFooter() {
 }
 function drawAtlasEnd(e, t) {
   if (!e || t < e.t0) return;
-  const statsPhase = !e.summaryOnly && t < e.messageAt;
-  const start = statsPhase || e.summaryOnly ? e.t0 : (e.messageAt ?? e.t0);
+  const archivePhase = !!e.archive && t < (e.archiveEnd ?? e.t0);
+  const statsPhase = !archivePhase && !e.summaryOnly && t < e.messageAt;
+  const start = archivePhase ? e.t0 : (statsPhase || e.summaryOnly) ? (e.archiveEnd ?? e.t0) : (e.messageAt ?? e.t0);
+  const cardHeight = archivePhase ? 150 + e.archive.rows.length * 76 : statsPhase ? 490 : e.summaryOnly ? 410 : 360;
   const cx = W / K / 2;
   const top = 660;
   const ink = '#252B27';
@@ -2200,11 +2417,21 @@ function drawAtlasEnd(e, t) {
   ctx.shadowBlur = 22 * K;
   ctx.shadowOffsetY = 8 * K;
   ctx.fillStyle = '#FFFFFF';
-  roundRect(ctx, 76 * K, top * K, (W - 152 * K), (statsPhase ? 490 : e.summaryOnly ? 410 : 360) * K, 14 * K);
+  roundRect(ctx, 76 * K, top * K, (W - 152 * K), cardHeight * K, 14 * K);
   ctx.fill();
   ctx.shadowColor = 'transparent';
 
-  if (statsPhase) {
+  if (archivePhase) {
+    // 战局量化档案：历时、兵力、关键节点、损失与转折逐行对照
+    atlasText(e.archive.title, cx, top + 78, 46, 810, { align: 'center', color: ink });
+    ctx.fillStyle = 'rgba(134,68,49,0.45)';
+    ctx.fillRect(140 * K, (top + 112) * K, (W - 280 * K), 2 * K);
+    for (const [i, row] of e.archive.rows.entries()) {
+      const baseline = top + 168 + i * 76;
+      atlasText(row.label, 132, baseline, 30, 240, { color: '#864431' });
+      atlasText(row.value, 396, baseline, 30, 560, { color: ink });
+    }
+  } else if (statsPhase) {
     atlasText('双方军队伤亡', cx, top + 88, 58, 810, { align: 'center', color: ink });
     for (const [i, item] of e.stats.entries()) {
       const baseline = top + 204 + i * 94;
@@ -2400,6 +2627,12 @@ window.renderFrame = (t, layoutOnly = false) => {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   const routes = arrowFrameGeometry(t);
   FRAME_BOXES = routeAnnotationBoxes(t, routes);
+  const insetBox = insetFrameBox();
+  if (insetBox) FRAME_BOXES.push(insetBox);
+  // 事件标签先占位，地名和卡片会自动避开它
+  for (const e of S.elements || []) {
+    if (e.type === 'eventTag' && t >= e.t0 && t <= (e.t1 ?? Infinity)) FRAME_BOXES.push(eventTagBox(e));
+  }
   if (!layoutOnly) {
     drawPaper(); drawHillshade(); drawContours();
     if (cinematic()) { drawAtlasWoods(); drawGraticule(); }
@@ -2426,6 +2659,7 @@ window.renderFrame = (t, layoutOnly = false) => {
   drawElements(t, routes, false);
   drawAtlasPlaces(placeLabels, t);
   drawAtlasControlLabels(controlLabels);
+  drawInset(t);
   const cover = S.cover;
   const hudVisible = !cover || t >= cover.t1 - 0.55;
   if (hudVisible) {
